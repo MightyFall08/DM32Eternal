@@ -1,0 +1,23 @@
+{
+ "format": "rfoundry-site/1",
+ "git": "e89121e9",
+ "version": "d12bac8f-wx5",
+ "built": "2026-11-17",
+ "release": "d12bac8f-wx5",
+ "beta": "",
+ "branch": "dm32-open",
+ "repo": "https://github.com/mightyfall08/DM32Eternal",
+ "community": "https://github.com/mightyfall08/DM32Eternal/issues",
+ "languages": [
+  {
+   "code": "en",
+   "name": "English",
+   "dir": "ltr",
+   "locale": "en-US"
+  }
+ ],
+ "default_language": "en",
+ "reports": {
+  "sentry_dsn": ""
+ }
+}

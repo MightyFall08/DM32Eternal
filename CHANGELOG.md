@@ -3,6 +3,17 @@
 All notable changes to DM32Eternal. Versions follow [semantic versioning](https://semver.org/): the first number
 changes when something stops working the old way.
 
+## [1.1.0] - 2026-12-13
+
+Firmware build `d12bac8f-wx5`, unchanged from 1.0.0.
+
+### Added
+
+- **DM32Eternal's own flasher** at <https://mightyfall08.github.io/DM32Eternal/flash/>: install, update, back up and
+  restore in the browser, with the latest DM32Eternal firmware built in. It's the DM32 web flasher from DM32-nxdn-p25
+  (MIT), set up to offer only DM32Eternal and to work without the fork's site.
+- **Studio 1.1.0:** a **Flash firmware** link in the sidebar opens the flasher.
+
 ## [1.0.0] - 2026-12-13
 
 The first release. Firmware build `d12bac8f-wx5`, based on
@@ -53,4 +64,5 @@ The first release. Firmware build `d12bac8f-wx5`, based on
 - Studio and the web flasher need desktop **Chrome or Edge**, which have Web Serial. Firefox and Safari don't.
 - Tested on the author's own DM-32UV. Back up before flashing: the web flasher does this for you.
 
-[1.0.0]: https://github.com/mightyfall08/DM32Eternal/releases/tag/v1.0.0
+[1.1.0]: https://github.com/mightyfall08/DM32Eternal/releases/tag/v1.1.0
+[1.0.0]: https://github.com/mightyfall08/DM32Eternal/releases/tag/V1.0.0

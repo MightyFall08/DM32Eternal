@@ -45,5 +45,5 @@ make uiFlowTest radioCoreTest ysfCodeplugTest codeplugKvTest
 
 ## Flash your own build
 
-Use the [web flasher](https://donttellmeimcute.github.io/dm32-web-cps-flasher/) → **Use my own firmware build**,
-as described on the [website](https://mightyfall08.github.io/DM32Eternal/#install).
+In the [DM32Eternal Flasher](https://mightyfall08.github.io/DM32Eternal/flash/), pick Update or Install and, on the
+firmware step, choose **Use my own firmware build**.

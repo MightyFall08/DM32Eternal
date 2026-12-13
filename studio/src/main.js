@@ -23,7 +23,9 @@ import STRINGS from "./strings.json";
 import { buildDemo } from "./demo.js";
 import { DESIGNS, ACCENTS, renderDesign, renderPicture, drawPreview } from "./splash.js";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
+// The firmware flasher: DM32Eternal's own copy of the DM32 web flasher, on the project site (it needs https for Web Serial)
+const FLASHER_URL = "https://mightyfall08.github.io/DM32Eternal/flash/";
 const t = (k, p = {}) => (STRINGS[k] ?? k.replace(/^editor\.[a-z0-9]+\./, "").replace(/_/g, " ")).replace(/\{(\w+)\}/g, (_, x) => p[x] ?? "");
 const label = (s) => (typeof s === "string" && s.startsWith("editor.") ? t(s) : s);
 
@@ -254,6 +256,8 @@ function renderSide() {
 		h("nav", {}, NAV.map(([id, name, ic]) => h("button", { class: `nav ${S.view === id ? "on" : ""}`, onclick: () => { S.view = id; render(); } },
 			icon(ic), h("span", {}, name), c[id] != null ? h("span", { class: "count" }, c[id]) : null))),
 		h("div", { class: "side-foot" },
+			h("a", { class: "flash-link", href: FLASHER_URL, target: "_blank", rel: "noopener", title: "Install or update the radio's firmware: the DM32Eternal flasher, in a new tab" },
+				icon("upload", 15), h("span", {}, "Flash firmware"), h("span", { class: "ext" }, "↗")),
 			h("button", { class: `demo-toggle ${S.radio.demo ? "on" : ""}`, onclick: toggleDemo }, h("span", { class: "dot" }), S.radio.demo ? "Demo radio on" : "Try the demo radio"),
 			h("div", { class: "muted small" }, `v${VERSION}`)),
 	);

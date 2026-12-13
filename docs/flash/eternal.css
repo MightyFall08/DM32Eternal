@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: MIT */
+/* DM32Eternal's colors over the flasher's dark theme (tools/build_flasher.py): the main site's palette */
+:root[data-theme="dark"] {
+	--bg: #0b0d10;
+	--surface: #151920;
+	--surface-2: #1b2029;
+	--text: #e8eaed;
+	--muted: #9aa3ae;
+	--faint: #6b7480;
+	--border: #262c37;
+	--accent: #5aa2ff;
+	--accent-2: #3d7fe0;
+	--accent-text: #ffffff;
+	--accent-soft: #15243a;
+	--signal: #5aa2ff;
+	--signal-soft: #15243a;
+	--link: #7ab4ff;
+	--focus: #8cc0ff;
+	--code-bg: #1b2029;
+	--ok: #3ccf7a;
+	--ok-soft: #0f2a1b;
+	--warn: #f0b44c;
+	--warn-soft: #33270f;
+	--bad: #ff7b6e;
+	--bad-soft: #3a1613;
+	--info-soft: #15243a;
+	--glow: 0 10px 34px -10px rgb(90 162 255 / 40%);
+	--hero-bg: #0b0d10;
+	--footer-bg: #0b0d10;
+	--footer-text: #e8eaed;
+	--footer-muted: #9aa3ae;
+	--font-sans: -apple-system, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+	--font-display: -apple-system, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+body { background: var(--bg); }
+.site-header { background: rgba(11, 13, 16, .85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.page-head { padding-bottom: 0; }
+.page-head .station-copy { max-width: 720px; }
+.brand-avatar { border-radius: 8px; }
+.site-footer { border-top: 1px solid var(--border); }

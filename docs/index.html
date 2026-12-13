@@ -8,7 +8,8 @@
 <meta property="og:title" content="DM32Eternal">
 <meta property="og:description" content="Firmware features and a friendly programming app for the Baofeng DM-32UV.">
 <meta property="og:image" content="https://mightyfall08.github.io/DM32Eternal/img/studio-rooms.jpg">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111418'/%3E%3Crect x='10' y='7' width='12' height='19' rx='3' fill='none' stroke='%235aa2ff' stroke-width='2.4'/%3E%3Cpath d='M13 4v4' stroke='%235aa2ff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M13 13h6M13 17h6' stroke='%235aa2ff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111418'/%3E%3Crect x='10' y='7' width='12' height='19' rx='3' fill='none' stroke='%235aa2ff' stroke-width='2.4'/%3E%3Cpath d='M13 4v4' stroke='%235aa2ff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M13 13h6M13 17h6' stroke='%235aa2ff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root {
 	--bg: #0b0d10; --bg2: #111418; --card: #151920; --line: #232833; --fg: #e8eaed; --dim: #9aa3ae; --faint: #6b7480;
@@ -121,6 +122,7 @@ footer p { margin: 0; max-width: 620px; }
 		</a>
 		<div class="links">
 			<a href="#features" class="opt">Features</a>
+			<a href="flash/">Flash</a>
 			<a href="#install">Install</a>
 			<a href="#ysf" class="opt">YSF &amp; WIRES-X</a>
 			<a href="#changelog">Changelog</a>
@@ -132,7 +134,7 @@ footer p { margin: 0; max-width: 620px; }
 
 <header class="hero" id="top">
 	<div class="wrap">
-		<span class="tag"><b>v1.0.0</b> First release · December 13, 2026</span>
+		<span class="tag"><b>v1.1.0</b> Now with its own flasher · December 13, 2026</span>
 		<h1>Your DM-32UV, finished.</h1>
 		<p class="lead">WIRES-X rooms on the radio, YSF channels that connect themselves, every setting reachable from your PC, and a programming app that's actually pleasant to use.</p>
 		<div class="buttons">
@@ -140,12 +142,12 @@ footer p { margin: 0; max-width: 620px; }
 				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
 				Studio <small>app · .html</small>
 			</a>
-			<a class="btn" href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-firmware.bin" download>
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 7h4M10 11h4"/></svg>
-				Firmware <small>.bin</small>
+			<a class="btn" href="flash/">
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M12 7v6M9.5 10.5 12 13l2.5-2.5M10 17h4"/></svg>
+				Flash firmware <small>in the browser</small>
 			</a>
 		</div>
-		<p class="fine">Desktop Chrome or Edge · No install · <a href="https://github.com/mightyfall08/DM32Eternal/releases">All versions</a></p>
+		<p class="fine">Desktop Chrome or Edge · No install · <a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-firmware.bin">Firmware .bin</a> · <a href="https://github.com/mightyfall08/DM32Eternal/releases">All versions</a></p>
 		<div class="shot"><img src="img/studio-channels.jpg" alt="DM32Eternal Studio showing the channel list" width="1360" height="820"></div>
 	</div>
 </header>
@@ -192,32 +194,32 @@ footer p { margin: 0; max-width: 620px; }
 <section id="install">
 	<div class="wrap">
 		<h2>Install</h2>
-		<p class="sub">You need the radio's USB programming cable and a desktop computer with Chrome or Edge. It takes about ten minutes.</p>
+		<p class="sub">You need the radio's USB programming cable and a desktop computer with Chrome or Edge. It takes about ten minutes, all in the browser.</p>
 		<ol class="steps">
 			<li>
-				<h3>Download both files</h3>
-				<p><a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-firmware.bin">DM32Eternal-firmware.bin</a> and <a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-Studio.html">DM32Eternal-Studio.html</a>, from the latest release.</p>
+				<h3>Open the flasher</h3>
+				<p>Go to <a href="flash/"><b>DM32Eternal Flasher</b></a> in Chrome or Edge. It runs in the browser and carries the latest DM32Eternal firmware, so there's nothing to download.</p>
 			</li>
 			<li>
-				<h3>Open the web flasher</h3>
-				<p>Go to the <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/">DM32 web flasher</a> in Chrome or Edge, and choose <b>Use my own firmware build</b>. Select <code>DM32Eternal-firmware.bin</code>.</p>
+				<h3>Pick Update or Install</h3>
+				<ul>
+					<li><b>Update</b> if the radio already runs DM32-nxdn-p25, RadioFoundry or DM32Eternal. Turn the radio on normally, connect the cable and follow the steps. Your channels, calibration and codec stay.</li>
+					<li><b>Install</b> if it still runs Baofeng's original firmware. The flasher shows when to hold <kbd>PTT</kbd> + <kbd>SK1</kbd> while turning the radio on.</li>
+				</ul>
 			</li>
 			<li>
-				<h3>Put the radio in update mode</h3>
-				<p>Turn the radio off. Hold <kbd>PTT</kbd> + <kbd>SK1</kbd> while you turn it on, until the LED is green. Connect the cable and pick its port in the flasher.</p>
-			</li>
-			<li>
-				<h3>Flash</h3>
-				<p>The flasher first saves a backup of your radio; keep it somewhere safe. It then installs the firmware along with the voice codec from your own radio. Don't unplug anything until it says it's done.</p>
+				<h3>Let it back up and flash</h3>
+				<p>The flasher saves a backup of your radio first; keep that file somewhere safe. It then writes the firmware with the voice codec from your own radio, and checks the result. Don't unplug anything until it says it's done.</p>
 			</li>
 			<li>
 				<h3>Program with Studio</h3>
-				<p>Open <code>DM32Eternal-Studio.html</code> in Chrome or Edge. It runs from the file, with no install and no internet needed. Then:</p>
+				<p>Download <a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-Studio.html">DM32Eternal-Studio.html</a> and open it in Chrome or Edge. It runs from the file, with no install and no internet needed. Then:</p>
 				<ul>
 					<li>Turn the radio on normally, connect the cable and click <b>Read</b>.</li>
 					<li>Edit your channels, zones, contacts and rooms. Studio keeps a draft as you go.</li>
 					<li>Click <b>Write</b>. You'll see the list of changes first.</li>
 				</ul>
+				<p>Studio's <b>Flash firmware</b> link opens the flasher whenever there's a new version.</p>
 			</li>
 		</ol>
 		<div class="note tip"><b>No radio handy?</b> Open Studio and click <b>Try the demo radio</b> to explore everything with a simulated DM-32UV.</div>
@@ -272,7 +274,19 @@ footer p { margin: 0; max-width: 620px; }
 		<p class="sub">Every release, newest first. The same list is in <a href="https://github.com/mightyfall08/DM32Eternal/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 
 		<article class="log">
-			<header><h3>1.0.0</h3><span class="pill">Latest</span><span class="date">December 13, 2026 · firmware build d12bac8f-wx5</span></header>
+			<header><h3>1.1.0</h3><span class="pill">Latest</span><span class="date">December 13, 2026 · firmware build d12bac8f-wx5 (unchanged)</span></header>
+			<h4>Flasher</h4>
+			<ul>
+				<li><b>DM32Eternal has its own flasher</b> at <a href="flash/">/flash</a>: install, update, back up and restore in the browser, with the latest DM32Eternal firmware built in. It's the proven DM32 web flasher, set up to offer only DM32Eternal.</li>
+			</ul>
+			<h4>Studio 1.1.0</h4>
+			<ul>
+				<li><b>Flash firmware</b> link in the sidebar, which opens the flasher.</li>
+			</ul>
+		</article>
+
+		<article class="log">
+			<header><h3>1.0.0</h3><span class="date">December 13, 2026 · firmware build d12bac8f-wx5</span></header>
 			<h4>Firmware</h4>
 			<ul>
 				<li><b>WIRES-X saved rooms</b> in Quick menu → 9 WX (up to 32).</li>
@@ -309,11 +323,11 @@ footer p { margin: 0; max-width: 620px; }
 		</details>
 		<details>
 			<summary>Where's the voice codec?</summary>
-			<div><p>It isn't in the download, because it can't be redistributed. The web flasher copies the codec from your own radio as it installs the firmware, or from Baofeng's official firmware file if you choose that.</p></div>
+			<div><p>It isn't in the download, because it can't be redistributed. The flasher copies the codec from your own radio as it installs the firmware, or from Baofeng's official firmware file if you choose that.</p></div>
 		</details>
 		<details>
 			<summary>Can I go back to the previous firmware or stock?</summary>
-			<div><p>Yes. Flash any other build with the same web flasher, or Baofeng's official firmware.</p></div>
+			<div><p>Yes. Use <b>Restore</b> in the <a href="flash/">flasher</a> with the backup it saved, to put the radio back exactly as it was. To move to another firmware, use that firmware's own flasher.</p></div>
 		</details>
 		<details>
 			<summary>I changed a setting live. Will Write undo it?</summary>
@@ -336,7 +350,7 @@ footer p { margin: 0; max-width: 620px; }
 		<p class="sub">DM32Eternal stands on other people's work. Thank you to:</p>
 		<div class="grid">
 			<div class="card"><h3>RadioFoundry</h3><p>The open firmware for the DM-32UV that all of this is built on (MIT).</p></div>
-			<div class="card"><h3>DM32-nxdn-p25</h3><p>By lyra XE1POC and contributors: P25, NXDN, YSF and much more, plus the web flasher and CPS engine (<a href="https://github.com/donttellmeimcute/DM32-nxdn-p25">GitHub</a>, GPL-3.0).</p></div>
+			<div class="card"><h3>DM32-nxdn-p25</h3><p>By lyra XE1POC and contributors: P25, NXDN, YSF and much more, plus the <a href="https://github.com/donttellmeimcute/dm32-web-cps-flasher">web flasher</a> DM32Eternal's flasher is built from, and the CPS engine (GPL-3.0 and MIT).</p></div>
 			<div class="card"><h3>This project</h3><p>The firmware patches and Studio's source are in the <a href="https://github.com/mightyfall08/DM32Eternal">repository</a>. Firmware changes are GPL-3.0-or-later; Studio is MIT.</p></div>
 		</div>
 	</div>
