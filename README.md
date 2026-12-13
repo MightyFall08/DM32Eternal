@@ -34,6 +34,11 @@ Every version is on the [Releases](https://github.com/mightyfall08/DM32Eternal/r
 The [website](https://mightyfall08.github.io/DM32Eternal/) has the full instructions, tips for YSF and WIRES-X
 through a hotspot, and answers to common questions.
 
+## Support
+
+DM32Eternal is free. If it saves you time, you can [buy me a coffee](https://buymeacoffee.com/mightyfall08) ☕.
+Bug reports and ideas are just as welcome: [open an issue](https://github.com/mightyfall08/DM32Eternal/issues).
+
 ## What's new
 
 See [CHANGELOG.md](CHANGELOG.md).
