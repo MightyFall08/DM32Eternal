@@ -1,0 +1,498 @@
+diff --git a/core/codeplug/codeplug_records.c b/core/codeplug/codeplug_records.c
+index 837a9de..2120ff8 100644
+--- a/core/codeplug/codeplug_records.c
++++ b/core/codeplug/codeplug_records.c
+@@ -59,6 +59,33 @@ int codeplug_target(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, ui
+ 	return record(CODEPLUG_KEY_TARGET, TARGETS_MAX, ref, kind, h, addr, cap);
+ }
+ 
++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx)
++{
++	uint8_t buf[CODEPLUG_REC_HDR + 32u];
++	codeplug_kv_cursor_t c;
++	uint16_t key;
++	int len, n = 0;
++	codeplug_kv_begin(&c, CODEPLUG_KEY_TARGET, (uint16_t)(CODEPLUG_KEY_TARGET + TARGETS_MAX - 1u));
++	while ((max == 0u || n < (int)max) && (len = codeplug_kv_next(&c, &key, buf, sizeof buf)) >= 0) {
++		if (len < (int)CODEPLUG_REC_HDR || buf[0] != kind) {
++			continue;
++		}
++		if (fn) {
++			codeplug_rec_head_t h = { buf[0], buf[1], { 0 } };
++			unsigned i = 0;
++			while (i < CODEPLUG_NAME_LEN && buf[2 + i] != 0u && buf[2 + i] != 0xFFu) {
++				h.name[i] = (char)buf[2 + i];
++				i++;
++			}
++			int rest = len - (int)CODEPLUG_REC_HDR;
++			fn((uint16_t)(key - CODEPLUG_KEY_TARGET), &h, &buf[CODEPLUG_REC_HDR],
++			   rest < 32 ? rest : 32, ctx);
++		}
++		n++;
++	}
++	return n;
++}
++
+ int codeplug_target_list(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, codeplug_ref_t *refs, uint16_t max)
+ {
+ 	// The value whole on the stack: a list longer than this reader holds is cut to max (its count still says how many)
+diff --git a/core/codeplug/codeplug_records.h b/core/codeplug/codeplug_records.h
+index a2579b7..7013978 100644
+--- a/core/codeplug/codeplug_records.h
++++ b/core/codeplug/codeplug_records.h
+@@ -93,6 +93,10 @@ int codeplug_mode_settings(uint8_t kind, uint8_t *buf, uint16_t cap);
+ // cap octets; addr needs CODEPLUG_REC_HDR octets more: the value is read whole); the address's stored length, -1 when
+ // the reference doesn't resolve
+ int codeplug_target(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, uint8_t *addr, uint16_t cap);
++// Every target of kind, walked in the order the area stores them: for each, its slot (key - CODEPLUG_KEY_TARGET), header
++// and address (at most 32 octets) to fn. How many there were, at most max (0: no limit); fn may be NULL to count
++typedef void (*codeplug_target_fn)(uint16_t slot, const codeplug_rec_head_t *h, const uint8_t *addr, int len, void *ctx);
++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx);
+ // List ref of kind: its header in *h and up to max of its references into refs; how many it holds, -1 when it doesn't
+ // resolve. Each reference resolves (or not) on its own: a list outlives a target deleted from under it
+ int codeplug_target_list(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, codeplug_ref_t *refs, uint16_t max);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 2a1fe32..615a7fb 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -29,6 +29,10 @@
+ #if CONFIG_P25
+ #include "p25/p25_codeplug.h"
+ #endif
++#if CONFIG_YSF
++#include "codeplug/codeplug_kv.h"
++#include "codeplug/codeplug_records.h"
++#endif
+ #include "dmr/dmrDataService.h"
+ #include "config.h"
+ #if CONFIG_DSTAR
+@@ -11099,22 +11103,100 @@ static const ui_scr_def_t cpf_screen = {
+ };
+ 
+ #if CONFIG_YSF
+-enum { WX_FIND, WX_LINK, WX_UNLINK, WX_STATUS, WX_NODE, WX_ROOM, WX_ROWS };
++// Rows: Find node, Connect by ID, the saved rooms and nodes (the codeplug's YSF call targets, docs/spec/channel-modes.md
++// 5.2: address = ID u32 LE, then DG-ID; flags bit 4 a node), Disconnect, then the status rows
++enum { WX_FIND, WX_LINK, WX_UNLINK, WX_STATUS, WX_NODE, WX_ROOM, WX_ROWS, WX_SAVED = 0xFF };
++enum { WX_SAVED_MAX = 32, WX_SAVED_FIRST = WX_UNLINK };
++#define WX_TARGET_NODE	0x10u
+ 
+ static uint32_t wx_id;
+ static uint8_t wx_digits;
+ static bool wx_edit;
++static uint16_t wx_slot[WX_SAVED_MAX];	// saved targets by slot, in slot order (the editor's list order)
++static uint8_t wx_saved, wx_serial;
++static bool wx_loaded;
++
++static void wx_add_saved(uint16_t slot, const codeplug_rec_head_t *h, const uint8_t *addr, int len, void *ctx)
++{
++	(void)h;
++	(void)ctx;
++	if (len < 4 || wx_saved >= WX_SAVED_MAX) {
++		return;
++	}
++	uint32_t id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
++	if (id == 0u || id > YSF_WX_ID_MAX) {
++		return;		// no ID to connect to: the editor's list keeps it, the menu can't use it
++	}
++	uint8_t i = wx_saved++;
++	while (i > 0u && wx_slot[i - 1u] > slot) {
++		wx_slot[i] = wx_slot[i - 1u];
++		i--;
++	}
++	wx_slot[i] = slot;
++}
++
++// Read again when the codeplug changed since (a CPS write while the menu is open)
++static void wx_load(void)
++{
++	uint8_t serial = codeplug_kv_serial();
++	if (wx_loaded && serial == wx_serial) {
++		return;
++	}
++	wx_saved = 0;
++	codeplug_targets_each(CODEPLUG_KIND_YSF, 0, wx_add_saved, NULL);
++	wx_serial = serial;
++	wx_loaded = true;
++}
++
++// Saved target n: its name, ID and whether it's a node; false when it's gone
++static bool wx_saved_get(uint8_t n, char name[CODEPLUG_NAME_LEN + 1], uint32_t *id, bool *node)
++{
++	uint8_t v[CODEPLUG_REC_HDR + 4u];
++	if (n >= wx_saved || codeplug_kv_get((uint16_t)(CODEPLUG_KEY_TARGET + wx_slot[n]), v, sizeof v) < (int)sizeof v ||
++	    v[0] != CODEPLUG_KIND_YSF) {
++		return false;
++	}
++	unsigned i = 0;
++	while (i < CODEPLUG_NAME_LEN && v[2 + i] != 0u && v[2 + i] != 0xFFu) {
++		name[i] = (char)v[2 + i];
++		i++;
++	}
++	name[i] = '\0';
++	const uint8_t *a = &v[CODEPLUG_REC_HDR];
++	*id = (uint32_t)a[0] | (uint32_t)a[1] << 8 | (uint32_t)a[2] << 16 | (uint32_t)a[3] << 24;
++	*node = (v[1] & WX_TARGET_NODE) != 0u;
++	return true;
++}
++
++// The row's meaning: a WX_* row, or WX_SAVED with the saved target's number in *n
++static uint8_t wx_row(uint16_t i, uint8_t *n)
++{
++	if (i < WX_SAVED_FIRST) {
++		return (uint8_t)i;
++	}
++	if (i < WX_SAVED_FIRST + wx_saved) {
++		*n = (uint8_t)(i - WX_SAVED_FIRST);
++		return WX_SAVED;
++	}
++	return (uint8_t)(i - wx_saved);
++}
+ 
+ static void wx_enter(void)
+ {
+ 	wx_edit = false;
+ 	wx_digits = 0;
+ 	wx_id = 0;
++	wx_loaded = false;
++	wx_load();
+ }
+ 
+-static uint16_t wx_count(void) { return WX_ROWS; }
++static uint16_t wx_count(void)
++{
++	wx_load();
++	return (uint16_t)(WX_ROWS + wx_saved);
++}
+ 
+-static void wx_item(uint16_t i, ui_item_t *it)
++static void wx_item(uint16_t row, ui_item_t *it)
+ {
+ 	static const tr_id_t labels[] = {
+ 		TRN(YSF_WX_FIND, "Find node"), TRN(YSF_WX_CONNECT, "Connect by ID"),
+@@ -11132,9 +11214,30 @@ static void wx_item(uint16_t i, ui_item_t *it)
+ 		[RADIO_WX_REFUSED] = TRN(YSF_WX_REFUSED, "TX refused"),
+ 	};
+ 	uint8_t state = ui_view()->ysf.wx_state;
+-	str_copy(it->label, sizeof(it->label), tr(labels[i]));
++	uint8_t n = 0;
++	uint8_t i = wx_row(row, &n);
+ 	sbuf_t b;
+ 	sb_init(&b, it->value, sizeof(it->value));
++	if (i == WX_SAVED) {
++		char name[CODEPLUG_NAME_LEN + 1];
++		uint32_t id = 0;
++		bool node = false;
++		if (!wx_saved_get(n, name, &id, &node)) {
++			it->flags |= UI_ITEM_DIM;
++			return;
++		}
++		str_copy(it->label, sizeof(it->label), name[0] ? name : "-");
++		radio_ysf_wx_view_t info;
++		ui_svc_ysf_wx_info(&info);
++		if (state == RADIO_WX_LINKED && info.room == id)
++			sb_str(&b, tr(statuses[RADIO_WX_LINKED]));
++		else
++			sb_u32(&b, id, 5);
++		if (state == RADIO_WX_WAITING)
++			it->flags |= UI_ITEM_DIM;
++		return;
++	}
++	str_copy(it->label, sizeof(it->label), tr(labels[i]));
+ 	if (i == WX_LINK && (wx_edit || wx_digits)) {
+ 		if (wx_digits)
+ 			sb_u32(&b, wx_id, wx_digits);
+@@ -11158,14 +11261,28 @@ static void wx_item(uint16_t i, ui_item_t *it)
+ 		it->flags |= UI_ITEM_EDIT;
+ }
+ 
+-static void wx_select(uint16_t i, bool hold)
++static void wx_select(uint16_t row, bool hold)
+ {
+-	if (hold || i >= WX_STATUS || ui_view()->ysf.wx_state == RADIO_WX_WAITING)
++	uint8_t n = 0;
++	uint8_t i = wx_row(row, &n);
++	if (hold || (i != WX_SAVED && i >= WX_STATUS) || ui_view()->ysf.wx_state == RADIO_WX_WAITING)
++		return;
++	uint32_t room = 0;
++	if (i == WX_SAVED) {
++		char name[CODEPLUG_NAME_LEN + 1];
++		bool node = false;
++		if (!wx_saved_get(n, name, &room, &node) || room == 0u || room > YSF_WX_ID_MAX)
++			return;
++		wx_edit = false;
++		if (!ui_svc_ysf_wx(YSF_WX_LINK, room, ui_view()->ch.rx_hz))
++			ui_toast(TR(YSF_WX_REFUSED, "TX refused"));
+ 		return;
++	}
+ 	if (i == WX_LINK) {
+ 		if (!wx_edit) {
+-			wx_enter();
+ 			wx_edit = true;
++			wx_digits = 0;
++			wx_id = 0;
+ 			return;
+ 		}
+ 		if (wx_digits != 5) {
+@@ -11173,9 +11290,10 @@ static void wx_select(uint16_t i, bool hold)
+ 			return;
+ 		}
+ 		wx_edit = false;
++		room = wx_id;
+ 	}
+ 	uint8_t command = i == WX_FIND ? YSF_WX_DX : i == WX_LINK ? YSF_WX_LINK : YSF_WX_UNLINK;
+-	if (!ui_svc_ysf_wx(command, i == WX_LINK ? wx_id : 0, ui_view()->ch.rx_hz))
++	if (!ui_svc_ysf_wx(command, room, ui_view()->ch.rx_hz))
+ 		ui_toast(TR(YSF_WX_REFUSED, "TX refused"));
+ }
+ 
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 2f00b8e..c1c1a71 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -95,6 +95,8 @@
+ #include "aprs/aprs_fmt.h"
+ #endif
+ #include "codeplug/codeplug_tag.h"
++#include "codeplug/codeplug_kv.h"
++#include "codeplug/codeplug_records.h"
+ #include "radio/radio_bcast.h"
+ #include "input/keyassign.h"
+ #if CONFIG_P25
+@@ -1239,8 +1241,63 @@ void storage_unlock(void) { }
+ // The simulator has no user splash flash; the renderer must use its normal fallback.
+ const hal_flash_map_t *storage_map(void) { return NULL; }
+ uint32_t storage_crc32(uint32_t crc, const void *buf, uint32_t len) { return (uint32_t)crc32(crc, buf, len); }
++#endif
++
++#if CONFIG_SPLASH_IMAGE || CONFIG_YSF
++// A few keys of the codeplug settings area in memory, for the screens that read it (WIRES-X saved rooms); empty after
++// sim_reset
++static struct { uint16_t key; uint8_t len; uint8_t v[48]; } sim_kv[16];
++static uint8_t sim_kv_n, sim_kv_ser;
++static void sim_kv_clear(void) { sim_kv_n = 0; sim_kv_ser++; }
+ int codeplug_kv_get(uint16_t key, void *buf, uint16_t max)
+-{ (void)key; (void)buf; (void)max; return -1; }
++{
++	for (uint8_t i = 0; i < sim_kv_n; i++) {
++		if (sim_kv[i].key == key) {
++			memcpy(buf, sim_kv[i].v, sim_kv[i].len < max ? sim_kv[i].len : max);
++			return sim_kv[i].len;
++		}
++	}
++	return -1;
++}
++bool codeplug_kv_set(uint16_t key, const void *value, uint16_t len)
++{
++	uint8_t i = 0;
++	while (i < sim_kv_n && sim_kv[i].key != key)
++		i++;
++	if (len > sizeof sim_kv[0].v || (i == sim_kv_n && sim_kv_n == sizeof sim_kv / sizeof sim_kv[0]))
++		return false;
++	if (i == sim_kv_n)
++		sim_kv_n++;
++	sim_kv[i].key = key;
++	sim_kv[i].len = (uint8_t)len;
++	memcpy(sim_kv[i].v, value, len);
++	sim_kv_ser++;
++	return true;
++}
++uint8_t codeplug_kv_serial(void) { return sim_kv_ser; }
++#else
++static void sim_kv_clear(void) { }
++#endif
++#if CONFIG_YSF
++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx)
++{
++	int n = 0;
++	for (uint8_t i = 0; i < sim_kv_n && (max == 0u || n < (int)max); i++) {
++		const uint8_t *v = sim_kv[i].v;
++		if (sim_kv[i].key < CODEPLUG_KEY_TARGET || sim_kv[i].key >= CODEPLUG_KEY_TARGET + 0x800u ||
++		    sim_kv[i].len < CODEPLUG_REC_HDR || v[0] != kind)
++			continue;
++		if (fn) {
++			codeplug_rec_head_t h = { v[0], v[1], { 0 } };
++			for (unsigned c = 0; c < CODEPLUG_NAME_LEN && v[2 + c] != 0u && v[2 + c] != 0xFFu; c++)
++				h.name[c] = (char)v[2 + c];
++			fn((uint16_t)(sim_kv[i].key - CODEPLUG_KEY_TARGET), &h, &v[CODEPLUG_REC_HDR],
++			   sim_kv[i].len - (int)CODEPLUG_REC_HDR, ctx);
++		}
++		n++;
++	}
++	return n;
++}
+ #endif
+ 
+ 
+@@ -3074,6 +3131,7 @@ static void advance(uint32_t ms)
+ 
+ void sim_reset(const sim_geom_t *g, sim_map_t map)
+ {
++	sim_kv_clear();
+ 	emergency_on = false;
+ 	sim_foreign = sim_held = false;
+ 	disp.width = g->w;
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index c65e38f..c61827e 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3305,6 +3305,65 @@ static void bubble_checks(void)
+ }
+ #endif
+ 
++// WIRES-X saved rooms: the codeplug's YSF call targets listed after Connect by ID in slot order, a target with no ID
++// or of another kind left out, and choosing one starts the connection
++#if CONFIG_YSF
++#include "codeplug/codeplug_kv.h"
++#include "codeplug/codeplug_records.h"
++static void wx_target(uint16_t slot, uint8_t kind, uint8_t flags, const char *name, uint32_t id)
++{
++	uint8_t v[CODEPLUG_REC_HDR + 5u];
++	memset(v, 0xFF, sizeof v);
++	v[0] = kind;
++	v[1] = flags;
++	memcpy(&v[2], name, strlen(name));
++	for (unsigned i = 0; i < 4u; i++)
++		v[CODEPLUG_REC_HDR + i] = (uint8_t)(id >> (8u * i));
++	codeplug_kv_set((uint16_t)(CODEPLUG_KEY_TARGET + slot), v, sizeof v);
++}
++#endif
++
++static void wiresx_saved_checks(void)
++{
++#if CONFIG_YSF
++	char err[256] = "";
++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
++	wx_target(3, CODEPLUG_KIND_YSF, 0x01, "CQ-UK", 28250);
++	wx_target(0, CODEPLUG_KIND_YSF, 0x01, "AmericaLink", 21080);
++	wx_target(1, CODEPLUG_KIND_YSF, 0x11, "Home node", 12345);
++	wx_target(2, CODEPLUG_KIND_YSF, 0x01, "No ID", 0);
++	wx_target(4, CODEPLUG_KIND_YSF + 1u, 0x01, "Other kind", 11111);
++	wx_target(6, CODEPLUG_KIND_YSF, 0x01, "Test room", 14);	// the simulated node answers room 14 only
++	static const char *const paths[][2] = {
++		{ "rooms listed in order", "vfokey quick 4 4 back wait:4000 quick 9 expect:screen=wiresx down expect:focus=Connect "
++		  "down expect:focus=AmericaLink down expect:focus=Home_node down expect:focus=CQ-UK down expect:focus=Test_room down expect:focus=Disconnect "
++		  "expect:hides=No_ID expect:hides=Other_kind back back" },
++		{ "a room shows its ID", "quick 9 expect:shows=21080 expect:shows=28250 back back" },
++		{ "a room's own ID is sent (21080: the simulated node refuses it)", "quick 9 down down expect:focus=AmericaLink ok expect:shows=TX_refused back back" },
++		{ "choosing a room connects", "quick 9 down down down down down expect:focus=Test_room ok expect:shows=Waiting_for_node back back" },
++		{ "Connect by ID still takes digits", "wait:7000 quick 9 down ok 0 0 0 1 4 ok expect:shows=00014 expect:shows=Waiting_for_node back back" },
++		{ "Disconnect still works below the rooms", "wait:7000 quick 9 expect:focus=Find down down down down down down expect:focus=Disconnect ok expect:screen=wiresx back back" },
++	};
++	for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; i++) {
++		if (!sim_run(paths[i][1], err, sizeof err)) {
++			printf("FAIL WIRES-X saved rooms: %s: %s\n", paths[i][0], err);
++			fails++;
++		} else {
++			printf("# PASS WIRES-X saved rooms: %s\n", paths[i][0]);
++		}
++	}
++	// A codeplug written while the menu is open: the list follows it
++	wx_target(5, CODEPLUG_KIND_YSF, 0x01, "Added later", 40595);
++	if (!sim_run("quick 9 down down down down down expect:focus=Added_later down expect:focus=Test_room back back", err, sizeof err)) {
++		printf("FAIL WIRES-X saved rooms: a new room appears: %s\n", err);
++		fails++;
++	} else {
++		printf("# PASS WIRES-X saved rooms: a new room appears\n");
++	}
++#endif
++}
++
++
+ int main(int argc, char **argv)
+ {
+     (void)argc; (void)argv;
+@@ -3333,6 +3392,7 @@ int main(int argc, char **argv)
+ 	black_orange_checks();
+ #endif
+ 	scan_and_dv_checks();
++	wiresx_saved_checks();
+ #if CONFIG_DSTAR
+ 	dstar_received_checks();
+ #endif
+diff --git a/tests/host/ysfCodeplugTest.c b/tests/host/ysfCodeplugTest.c
+index f3e8bef..1584b37 100644
+--- a/tests/host/ysfCodeplugTest.c
++++ b/tests/host/ysfCodeplugTest.c
+@@ -301,11 +301,81 @@ static void test_conv_save(void)
+ 	}
+ }
+ 
++// A WIRES-X room or node saved as a YSF call target (docs/spec/channel-modes.md 5.2): kind, flags, name, then the ID
++// (u32 LE) and DG-ID, as the editor writes it
++static void put_target(uint16_t slot, uint8_t kind, uint8_t flags, const char *name, uint32_t id)
++{
++	uint8_t v[CODEPLUG_REC_HDR + 5u];
++	memset(v, 0xFF, sizeof v);
++	v[0] = kind;
++	v[1] = flags;
++	memcpy(&v[2], name, strlen(name));
++	v[18] = (uint8_t)id;
++	v[19] = (uint8_t)(id >> 8);
++	v[20] = (uint8_t)(id >> 16);
++	v[21] = (uint8_t)(id >> 24);
++	CHECK(codeplug_kv_set((uint16_t)(CODEPLUG_KEY_TARGET + slot), v, sizeof v));
++}
++
++static struct { uint16_t slot; char name[CODEPLUG_NAME_LEN + 1]; uint32_t id; uint8_t flags; } seen[8];
++static int seen_n;
++
++static void see(uint16_t slot, const codeplug_rec_head_t *hd, const uint8_t *addr, int len, void *ctx)
++{
++	(void)ctx;
++	if (seen_n >= 8 || len < 4)
++		return;
++	seen[seen_n].slot = slot;
++	strcpy(seen[seen_n].name, hd->name);
++	seen[seen_n].id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
++	seen[seen_n].flags = hd->flags;
++	seen_n++;
++}
++
++// Every YSF target, whatever its slot, and nothing of another kind
++static void test_targets_each(void)
++{
++	fresh();
++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 0);
++	put_target(5, CODEPLUG_KIND_YSF, 0x01, "CQ-UK", 28250);
++	put_target(0, CODEPLUG_KIND_YSF, 0x01, "AmericaLink", 21080);
++	put_target(1, CODEPLUG_KIND_YSF, 0x11, "Home node", 12345);
++	put_target(2, CODEPLUG_KIND_P25, 0x01, "Not YSF", 1);
++	put_target(0x7FF, CODEPLUG_KIND_YSF, 0x01, "Last slot", 99999);
++	seen_n = 0;
++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 0, see, NULL) == 4 && seen_n == 4);
++	int found = 0;
++	for (int i = 0; i < seen_n; i++) {
++		if (seen[i].slot == 0 && strcmp(seen[i].name, "AmericaLink") == 0 && seen[i].id == 21080)
++			found |= 1;
++		if (seen[i].slot == 1 && strcmp(seen[i].name, "Home node") == 0 && seen[i].id == 12345 &&
++		    (seen[i].flags & 0x10))
++			found |= 2;
++		if (seen[i].slot == 5 && strcmp(seen[i].name, "CQ-UK") == 0 && seen[i].id == 28250)
++			found |= 4;
++		if (seen[i].slot == 0x7FF && seen[i].id == 99999)
++			found |= 8;
++	}
++	CHECK(found == 15);
++	// max stops the walk; a rewritten target reads its new value
++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 2, NULL, NULL) == 2);
++	put_target(0, CODEPLUG_KIND_YSF, 0x01, "America Link", 21081);
++	seen_n = 0;
++	codeplug_targets_each(CODEPLUG_KIND_YSF, 0, see, NULL);
++	found = 0;
++	for (int i = 0; i < seen_n; i++)
++		if (seen[i].slot == 0)
++			found += strcmp(seen[i].name, "America Link") == 0 && seen[i].id == 21081 ? 1 : 100;
++	CHECK(found == 1);
++	CHECK(codeplug_kv_remove(CODEPLUG_KEY_TARGET + 5u) && codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 3);
++}
++
+ int main(void)
+ {
+ 	test_vectors();
+ 	test_conv_load();
+ 	test_conv_save();
++	test_targets_each();
+ 	sim_flash_free();
+ 	if (failures) {
+ 		printf("ysfCodeplugTest: %d failure(s)\n", failures);

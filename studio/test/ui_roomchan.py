@@ -1,0 +1,42 @@
+import asyncio
+from playwright.async_api import async_playwright
+import pathlib
+URL = (pathlib.Path(__file__).resolve().parent.parent / "dist" / "DM32Eternal-Studio.html").as_uri()
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(channel="chrome")
+        pg = await b.new_page(viewport={"width": 1440, "height": 900})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.goto(URL); await pg.wait_for_timeout(300)
+        await pg.click("text=Try the demo radio"); await pg.click("button:has-text('Read')"); await pg.wait_for_timeout(2500)
+        await pg.click("button.nav:has-text('YSF')"); await pg.wait_for_timeout(200)
+        tags = await pg.locator(".card:has-text('WIRES-X rooms') tbody td .tag").all_inner_texts()
+        print("linked tags before:", tags)
+        await pg.click("button:has-text('Make channels for all')"); await pg.wait_for_timeout(200)
+        await pg.click(".modal-foot button:has-text('Create')"); await pg.wait_for_timeout(300)
+        print("toast:", await pg.locator(".toast").last.inner_text())
+        tags = await pg.locator(".card:has-text('WIRES-X rooms') tbody td .tag").all_inner_texts()
+        print("linked tags after:", tags)
+        await pg.screenshot(path="shots/40-rooms-linked.png", full_page=True)
+        await pg.click("button.nav:has-text('Channels')"); await pg.wait_for_timeout(200)
+        await pg.click("button.chip:has-text('YSF')"); await pg.wait_for_timeout(200)
+        rows = await pg.locator("table.grid tbody tr").all_inner_texts()
+        for r in rows: print("  ", " | ".join(x.strip() for x in r.split("\t") if x.strip())[:110])
+        await pg.click("td.name:has-text('CQ-UK')"); await pg.wait_for_timeout(300)
+        sel = pg.locator(".drawer label.field:has-text('Connects to') select")
+        print("drawer room:", await sel.locator("option:checked").inner_text(), "| data type:", await pg.locator(".drawer label.field:has-text('Data type') select option:checked").inner_text())
+        await pg.screenshot(path="shots/41-drawer-room.png")
+        # unlink AmericaLink channel
+        await pg.click("td.name:has-text('AmericaLink')"); await pg.wait_for_timeout(200)
+        await pg.locator(".drawer label.field:has-text('Connects to') select").select_option(index=0); await pg.wait_for_timeout(200)
+        await pg.click("button.btn.primary:has-text('Write')"); await pg.wait_for_timeout(2500)
+        print("review:", (await pg.locator(".changes").inner_text())[:300].replace("\n"," / "))
+        await pg.uncheck("#wb"); await pg.click(".modal-foot button:has-text('Write')"); await pg.wait_for_timeout(3500)
+        await pg.click("button:has-text('Read')"); await pg.wait_for_timeout(3000)
+        await pg.click("button.nav:has-text('YSF')"); await pg.wait_for_timeout(200)
+        rows = await pg.locator(".card:has-text('YSF channels') .list-row").all_inner_texts()
+        for r in rows: print("  readback:", r.replace("\n"," | "))
+        print("ERRORS:", errs)
+        await b.close()
+asyncio.run(main())

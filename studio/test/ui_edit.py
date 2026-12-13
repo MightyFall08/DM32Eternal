@@ -1,0 +1,68 @@
+import asyncio
+from playwright.async_api import async_playwright
+import pathlib
+URL = (pathlib.Path(__file__).resolve().parent.parent / "dist" / "DM32Eternal-Studio.html").as_uri()
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(channel="chrome")
+        pg = await b.new_page(viewport={"width": 1440, "height": 900})
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("console", lambda m: errs.append("console: " + m.text) if m.type == "error" else None)
+        await pg.goto(URL); await pg.wait_for_timeout(400)
+        await pg.click("text=Try the demo radio"); await pg.click("button:has-text('Read')"); await pg.wait_for_timeout(2500)
+        n0 = await pg.locator("table.grid tbody tr").count()
+        await pg.click(".toolbar >> button:has-text('New channel')"); await pg.wait_for_timeout(300)
+        name = pg.locator(".drawer label.field:has-text('Name') input")
+        await name.fill("Test Chan"); await name.press("Enter"); await pg.wait_for_timeout(200)
+        mode = pg.locator(".drawer label.field:has(span.flabel:text-is('Mode')) select")
+        for m in ["DMR", "P25", "NXDN", "M17", "D-STAR", "YSF", "AM", "FM (analog)"]:
+            opts = await mode.locator("option").all_inner_texts()
+            if m not in opts: print("mode missing", m, opts); continue
+            await mode.select_option(label=m); await pg.wait_for_timeout(150)
+            if m == "P25": await pg.screenshot(path="shots/11-p25.png")
+        tone = pg.locator(".drawer label.field:has-text('TX tone') input")
+        await tone.fill("100"); await tone.press("Enter"); await pg.wait_for_timeout(150)
+        bad = pg.locator(".drawer label.field:has-text('RX frequency') input")
+        await bad.fill("abc"); await bad.press("Enter"); await pg.wait_for_timeout(150)
+        print("invalid flagged:", await bad.evaluate("e => e.classList.contains('invalid')"))
+        n1 = await pg.locator("table.grid tbody tr").count()
+        print("rows", n0, "->", n1)
+        # select first two and move down, duplicate, delete
+        boxes = pg.locator("table.grid tbody td.ck input")
+        await boxes.nth(0).check(); await boxes.nth(1).check(); await pg.wait_for_timeout(100)
+        await pg.click("button[title='Move down']"); await pg.wait_for_timeout(200)
+        first = await pg.locator("table.grid tbody tr").nth(0).locator("td.name").inner_text()
+        print("first row after move down:", first)
+        await pg.click(".bulk button:has-text('Duplicate')"); await pg.wait_for_timeout(200)
+        n2 = await pg.locator("table.grid tbody tr").count(); print("after duplicate", n2)
+        await pg.click(".bulk button:has-text('Delete')"); await pg.click(".modal-foot button:has-text('Delete')"); await pg.wait_for_timeout(200)
+        n3 = await pg.locator("table.grid tbody tr").count(); print("after delete", n3)
+        await pg.keyboard.press("Escape"); await pg.click("main"); 
+        await pg.keyboard.press("Control+z"); await pg.wait_for_timeout(300)
+        print("after undo", await pg.locator("table.grid tbody tr").count())
+        await pg.keyboard.press("Control+Shift+z"); await pg.wait_for_timeout(300)
+        print("after redo", await pg.locator("table.grid tbody tr").count())
+        # paste talkgroups
+        await pg.click("button.nav:has-text('Contacts')")
+        await pg.click("button:has-text('Paste list')")
+        await pg.fill(".modal textarea", "3109 Connecticut\n91 Worldwide\nbad line\n9990 Parrot private")
+        await pg.click(".modal-foot button:has-text('Add')"); await pg.wait_for_timeout(300)
+        print("toast:", await pg.locator(".toast").last.inner_text())
+        await pg.screenshot(path="shots/12-contacts.png")
+        await pg.click("button.nav:has-text('YSF')"); await pg.click("button:has-text('Paste list')")
+        await pg.fill(".modal textarea", "12345 Test Room, 12\n54321 My Node node")
+        await pg.click(".modal-foot button:has-text('Add')"); await pg.wait_for_timeout(300)
+        print("toast:", await pg.locator(".toast").last.inner_text())
+        await pg.locator(".card:has-text('WIRES-X rooms') tbody tr").nth(4).locator("button:has-text('Make channel')").click()
+        await pg.click(".modal-foot button:has-text('Create')"); await pg.wait_for_timeout(300)
+        print("ysf channels:", await pg.locator(".card:has-text('YSF channels') .list-row").count())
+        await pg.click(".problems") if await pg.locator(".problems").count() else None
+        await pg.wait_for_timeout(200)
+        await pg.screenshot(path="shots/13-problems.png")
+        await pg.keyboard.press("Escape")
+        await pg.click("button.btn.primary:has-text('Write')"); await pg.wait_for_timeout(2500)
+        await pg.screenshot(path="shots/14-review2.png")
+        print("ERRORS:", errs)
+        await b.close()
+asyncio.run(main())

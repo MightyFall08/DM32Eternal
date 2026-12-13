@@ -1,0 +1,1902 @@
+diff --git a/README.md b/README.md
+index b096c8f..5e2aaeb 100644
+--- a/README.md
++++ b/README.md
+@@ -273,6 +273,17 @@ la respuesta hasta seis segundos después de terminar la transmisión. Si aparec
+ nombre del nodo, la consulta tuvo éxito y el nodo está libre. Si aparece **Sin respuesta**, verifica el indicativo
+ YSF, las frecuencias y la desviación del nodo. El DG-ID de recepción 00 acepta respuestas de cualquier DG-ID.
+ 
++Las salas y nodos guardados en el codeplug aparecen entre **Conectar por ID** y **Desconectar**, con su nombre y su
++ID de cinco dígitos; selecciona uno y pulsa **OK** para conectar sin teclear el ID. Se guardan como destinos YSF
++(registros de destino de llamada, claves 0x1000-0x17FF: tipo 6, nombre, ID en 4 octetos little endian y DG-ID; el bit 4
++de las banderas marca un nodo). Se muestran hasta 32, en el orden del codeplug; los que no tienen ID no aparecen.
++
++Un canal YSF también puede nombrar una sala guardada (4 octetos tras el bloque del canal, en el desplazamiento 13: una
++referencia al destino, número + 1 y comprobación del nombre). El primer PTT en ese canal pide al nodo enlazar esa sala
++en lugar de hablar; cuando el nodo confirma, el PTT habla con normalidad. Si el nodo no contesta a esa petición, el
++siguiente PTT habla igualmente, así un nodo sin WIRES-X nunca bloquea el canal. La respuesta del nodo aparece como aviso
++en la pantalla principal. No se transmite nada al cambiar de canal ni durante el escaneo.
++
+ Para un hotspot WPSD o Pi-Star con YSFGateway, usa las frecuencias del hotspot, el indicativo YSF del radio y
+ el modo **YSF DN**, destino **ALL** y **DG-ID 00** para la primera prueba. En un canal guardado, ajusta **Desviación baja** según MMDVMHost. Usa **Off** si el hotspot tiene <code>LowDeviation=0</code> y **On** si tiene <code>LowDeviation=1</code>. El VFO usa desviación normal. Para enlazar un repetidor de la red Yaesu, el nodo local tiene que ofrecer WIRES-X por radio.
+ Consulta el ID de cinco dígitos en la lista del gateway o de la red que estés usando. Esta implementación cubre
+diff --git a/integration/current/modern-status-bar.patch b/integration/current/modern-status-bar.patch
+new file mode 100644
+index 0000000..5f9b881
+--- /dev/null
++++ b/integration/current/modern-status-bar.patch
+@@ -0,0 +1,418 @@
++--- a/core/settings/settings.h
+++++ b/core/settings/settings.h
++@@ -289,6 +289,7 @@
++ #define SETTINGS_HOME_NO_SCAN_NUMBER	0x04u
++ #define SETTINGS_HOME_ORANGE_THEME	0x08u	// fifth theme; the original theme byte also holds crash-contact bits
++ #define SETTINGS_HOME_GREEN_THEME	0x10u
+++#define SETTINGS_HOME_MODERN_BAR	0x40u	// the modern status bar (Settings > Display)
++ #define SETTINGS_THEME_BLACK_ORANGE	4u
++ #define SETTINGS_THEME_NIGHT_GREEN	5u
++ #define SETTINGS_PAGE_BYTES	236u
++--- a/core/ui/custom_ui.inc
+++++ b/core/ui/custom_ui.inc
++@@ -488,6 +488,11 @@
++ // The status strip. mode: the mode word, NULL = the radio's own
++ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t st, const char *mode)
++ {
+++	if (mu_bar()) {	// Settings > Display > Modern status bar: the modern strip in the bubble strip's place
+++		gfx_fill(0, 0, gfx_width(), CU_STRIP_Y + CU_STRIP_H, CU_BG);
+++		draw_top_as(v, st, s, NULL, NULL, mode);
+++		return;
+++	}
++ 	ui_strip_draws++;
++ 	const font_t *f = ui_layout.small, *tn = ui_layout.tiny;
++ 	int w = gfx_width(), cy = CU_STRIP_Y + CU_STRIP_H / 2;
++--- a/core/ui/gfx.c
+++++ b/core/ui/gfx.c
++@@ -236,6 +236,27 @@
++ }
++ #endif
++ 
+++// An anti-aliased edge pixel for drawings (modern_ui.inc): coverage a of 3. Where the 16-color screen has no room for
+++// the blend, the nearest color already there
+++void gfx_pixel_edge(int x, int y, color_t fg, unsigned a)
+++{
+++	if (a == 0)
+++		return;
+++	if (a >= 3) {
+++		gfx_pixel(x, y, fg);
+++		return;
+++	}
+++#if CONFIG_FONT_AA
+++	x += ox;
+++	y += oy;
+++	if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1)
+++		edge_pixel(x, y, fg, a);
+++#else
+++	if (a >= 2)
+++		gfx_pixel(x, y, fg);
+++#endif
+++}
+++
++ #ifdef GFX_FIT_TRACE
++ static void trace(gfx_trace_kind_t kind, int x, int y, int w, int h, const char *s)
++ {
++--- a/core/ui/gfx.h
+++++ b/core/ui/gfx.h
++@@ -44,6 +44,7 @@
++ void gfx_clip_off(void);
++ 
++ void gfx_pixel(int x, int y, color_t c);
+++void gfx_pixel_edge(int x, int y, color_t fg, unsigned a);	// coverage a of 3 over what is there
++ color_t gfx_get_pixel(int x, int y);	// RGB565, or 0 / 1 on a 1 bpp panel
++ // n bytes of the frame as RGB565 (little endian, rows of width * 2 bytes) from byte off: screen captures of a bpp 4
++ // panel. At bpp 16 the frame buffer itself
++--- a/core/ui/modern_ui.inc
+++++ b/core/ui/modern_ui.inc
++@@ -0,0 +1,105 @@
+++// SPDX-License-Identifier: GPL-3.0-or-later
+++// The modern status bar (Settings > Display): a phone's battery, rising signal bars, a capsule for RX / TX / NO TX
+++// (none while idle) and a location pin. Over any theme and visual style: in the Pink and Bubble styles it takes the
+++// place of those styles' own strip. Included in ui_screens.c before draw_top_as. Edges are blended with
+++// gfx_pixel_edge: where the 16-color screen has no room for a blend, the nearest color.
+++
+++static bool mu_bar_on;
+++
+++void ui_modern_bar_set(bool on)
+++{
+++	mu_bar_on = on;
+++}
+++
+++static bool mu_allowed(void)
+++{
+++	// Every visual style: turned on, it wins over the style's own strip (the Bubble styles, the fork's default)
+++	return gfx_bpp() != 1 && gfx_width() >= 200 && gfx_height() >= 300;
+++}
+++
+++static bool mu_bar(void) { return mu_bar_on && mu_allowed(); }
+++
+++// A filled rounded rectangle, its corners anti-aliased (radius r, at most half the shorter side)
+++static void mu_rrect(int x, int y, int w, int h, int r, color_t c)
+++{
+++	if (w <= 0 || h <= 0)
+++		return;
+++	if (2 * r > w)
+++		r = w / 2;
+++	if (2 * r > h)
+++		r = h / 2;
+++	if (r <= 0) {
+++		gfx_fill(x, y, w, h, c);
+++		return;
+++	}
+++	gfx_fill(x + r, y, w - 2 * r, h, c);
+++	gfx_fill(x, y + r, r, h - 2 * r, c);
+++	gfx_fill(x + w - r, y + r, r, h - 2 * r, c);
+++	int R = 2 * r;	// distances doubled: pixel centers on half steps
+++	for (int dy = 0; dy < r; dy++) {
+++		for (int dx = 0; dx < r; dx++) {
+++			int px = 2 * dx + 1 - R, py = 2 * dy + 1 - R, d2 = px * px + py * py;
+++			unsigned a = d2 <= (R - 1) * (R - 1) ? 3u : d2 <= R * R ? 2u : d2 <= (R + 1) * (R + 1) ? 1u : 0u;
+++			if (!a)
+++				continue;
+++			gfx_pixel_edge(x + dx, y + dy, c, a);
+++			gfx_pixel_edge(x + w - 1 - dx, y + dy, c, a);
+++			gfx_pixel_edge(x + dx, y + h - 1 - dy, c, a);
+++			gfx_pixel_edge(x + w - 1 - dx, y + h - 1 - dy, c, a);
+++		}
+++	}
+++}
+++
+++// ---- The status bar ----
+++
+++// The state as a capsule: RX, TX, NO TX (idle shows none). Returns its width
+++static int mu_capsule(const font_t *f, int x, int y, int h, const char *s, color_t fg, color_t bg)
+++{
+++	int pad = h / 2 > 4 ? h / 2 : 4;
+++	int w = gfx_text_width(f, s) + 2 * pad;
+++	mu_rrect(x, y, w, h, h / 2, bg);
+++	gfx_text(f, x + pad, y + (h - f->h + 1) / 2, s, fg);
+++	return w;
+++}
+++
+++// A phone's battery: a rounded outline, a nub, and the charge as a bar of its own color
+++static void mu_battery(int x, int y, int w, int h, uint8_t pct, color_t outline, color_t fill, color_t bg)
+++{
+++	int bw = w - 2, r = h / 3 > 1 ? h / 3 : 1;
+++	mu_rrect(x, y, bw, h, r, outline);
+++	mu_rrect(x + 1, y + 1, bw - 2, h - 2, r - 1, bg);
+++	int nub = h / 3 > 2 ? h / 3 : 2;
+++	gfx_fill(x + bw, y + (h - nub) / 2, 2, nub, outline);
+++	int inner = bw - 4, lit = (inner * (pct > 100 ? 100 : pct) + 50) / 100;
+++	if (pct > 0 && lit < 2)
+++		lit = 2;
+++	mu_rrect(x + 2, y + 2, lit, h - 4, r - 1 > 0 ? r - 1 : 0, fill);
+++}
+++
+++// Four bars rising left to right, lit from the left, each with rounded ends
+++static void mu_signal(int x, int y, int w, int h, uint8_t lit, color_t on, color_t off)
+++{
+++	int gap = w >= 16 ? 2 : 1, bw = (w - 3 * gap) / 4;
+++	if (bw < 2)
+++		bw = 2;
+++	for (int k = 0; k < 4; k++) {
+++		int bh = h * (k + 1) / 4;
+++		if (bh < 3)
+++			bh = 3;
+++		mu_rrect(x + k * (bw + gap), y + h - bh, bw, bh, 1, k < lit ? on : off);
+++	}
+++}
+++
+++// A location pin, h high: a round head with a hole and a point below
+++static void mu_pin(int x, int y, int h, color_t c, color_t bg)
+++{
+++	int d = h * 2 / 3, cx = x + d / 2;
+++	mu_rrect(x, y, d, d, d / 2, c);
+++	for (int i = 0; i < h - d / 2; i++) {	// the point: a triangle narrowing to one pixel
+++		int half = (d / 2) * (h - d / 2 - i) / (h - d / 2);
+++		gfx_hline(cx - half, y + d / 2 + i, 2 * half + 1, c);
+++	}
+++	int hole = d / 3 > 2 ? d / 3 : 2;
+++	mu_rrect(cx - hole / 2, y + d / 2 - hole / 2, hole, hole, hole / 2, bg);
+++}
+++
++--- a/core/ui/ui_app.c
+++++ b/core/ui/ui_app.c
++@@ -2701,7 +2701,7 @@
++ 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
++ 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
++ 					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
++-					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE,
+++					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE, UI_SET_MODERN_BAR,
++ #if CONFIG_SCAN
++ 					  UI_SET_SCAN_CHANNEL_NUMBER,
++ #endif
++@@ -2820,6 +2820,7 @@
++ 	case UI_SET_HINTS: ui_st.hints = v != 0; break;
++ 	case UI_SET_LARGE_TEXT: ui_st.large_text = v != 0; break;
++ 	case UI_SET_HOME_ZONE: ui_st.home_no_zone = v == 0; break;
+++	case UI_SET_MODERN_BAR: ui_modern_bar_set(v != 0); break;
++ #if CONFIG_SCAN
++ 	case UI_SET_SCAN_CHANNEL_NUMBER: ui_st.home_no_scan_number = v == 0; break;
++ #endif
++--- a/core/ui/ui_menus.c
+++++ b/core/ui/ui_menus.c
++@@ -9492,6 +9492,9 @@
++ 		v_style, n_style),
++ 	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
++ #endif
+++#if CONFIG_UI_COLOR
+++	TOGGLE(TRN(SET_LABEL_MODERN_BAR, "Modern status bar"), "status bar battery signal top", UI_SET_MODERN_BAR),
+++#endif
++ 	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
++ 	TOGGLE(TRN(SET_LABEL_HOME_ZONE, "Zone name on Home"), "display current zone name", UI_SET_HOME_ZONE),
++ #if CONFIG_UI_COLOR
++--- a/core/ui/ui_screens.c
+++++ b/core/ui/ui_screens.c
++@@ -755,6 +755,8 @@
++ }
++ #endif
++ 
+++#include "modern_ui.inc"
+++
++ // The pill shows st instead of v->state: the hotspot screen shows what the hotspot does without a copy of the whole
++ // view on the UI task's stack (the UI task's deepest path, stack check). mode, when not NULL, is the mode word instead
++ // of the channel's (the hotspot's M17 mode, while the radio core still has the board in DMR)
++@@ -793,7 +795,8 @@
++ 		pfg = ui_col.pill_dark_fg;
++ 	// A filled strip (Settings > Display) draws on its own background in black, warnings in a dark shade that reads on
++ 	// it (accent_apply); the idle pill turns inverse on it, RX / TX / NO TX keep their colors and words (P5)
++-	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE;
+++	// The modern bar is never filled: its look is the icons on the screen's own background
+++	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE && !mu_bar();
++ 	color_t sbg = filled ? ui_col.strip_bg : ui_col.bg, sfg = filled ? ui_col.pill_dark_fg : ui_col.fg;
++ 	color_t swarn = filled ? ui_col.strip_warn : ui_col.warn;
++ 	if (filled && st == RS_IDLE) {
++@@ -808,7 +811,10 @@
++ 	}
++ 	gfx_fill(0, 0, w, L->strip_h, sbg);
++ 	int x = 0;
++-	if (!merged || st != RS_IDLE) {
+++	if (mu_bar() && !filled && !(merged && st == RS_IDLE)) {
+++		// Modern: no pill while idle, a capsule for RX, TX and NO TX (and the scan's word on Home)
+++		x = st != RS_IDLE || scan_pill ? mu_capsule(f, 0, 0, ph, word, pfg, pbg) + f->w / 2 : 2;
+++	} else if (!merged || st != RS_IDLE) {
++ 		if (filled) {
++ 			// On the filled strip the pill is the strip's full height (a one-cell pill leaves a line of the
++ 			// strip's color under it) against the bezel, its corners rounded by two pixels. Left of its middle the
++@@ -859,18 +865,26 @@
++ #endif
++ 		if (bigger)
++ 			bh += 3;
+++		else if (mu_bar())
+++			bh += 2;	// the modern icons a little larger, still within the strip
+++		if (mu_bar() && bh > ph - 2)
+++			bh = ph - 2;
++ 		int by = bigger ? (ph - bh) / 2 : ty + f->ascent - bh;
++ 		int bw = bh * 2;
++ 		if (!s->no_battery) {
++ 			rx -= bw + 2;
++-			if (factory_ui_enabled())
+++			if (mu_bar())
+++				mu_battery(rx, by, bw, bh, s->battery_pct, sfg, bc == sfg ? ui_col.rx : bc, sbg);
+++			else if (factory_ui_enabled())
++                 factory_battery(rx, by, bw, bh, s->battery_pct, sfg, !filled && bc == sfg ? ui_col.rx : bc);
++             else
++                 gfx_icon_battery(rx, by, bw, bh, s->battery_pct, sfg, bc);
++ 		}
++ 		int sw = bh + 4;
++ 		rx -= sw + f->w / 2;
++-        if (factory_ui_enabled())
+++        if (mu_bar())
+++            mu_signal(rx, by, sw, bh, rssi_bars(v->rssi_dbm), sfg, filled ? ui_col.idle : ui_col.line);
+++        else if (factory_ui_enabled())
++             factory_signal(rx, by - 1, sw, bh + 1, v->rssi_dbm, sfg,
++                            filled ? sfg : ui_col.rx, filled ? ui_col.idle : ui_col.line);
++         else
++@@ -994,7 +1008,13 @@
++ 	int gps_width = f->h >= 16 ? 16 : 8;
++ 	if (!titled && s->gps_status != UI_GPS_OFF && lx + f->w + gps_width <= rx &&
++ 	    (s->gps_status == UI_GPS_FIX || (s->now_ms / 1000u) % 2u == 0))
++-		draw_gps(f, lx + f->w / 2, ty, s->gps_status == UI_GPS_FIX ? sfg : swarn);
+++	{
+++		color_t gc = s->gps_status == UI_GPS_FIX ? sfg : swarn;
+++		if (mu_bar())
+++			mu_pin(lx + f->w / 2, (ph - (f->h - 3)) / 2, f->h - 3, gc, sbg);
+++		else
+++			draw_gps(f, lx + f->w / 2, ty, gc);
+++	}
++ #endif
++ 	if (!titled)
++ 		return L->strip_h;
++@@ -1009,7 +1029,8 @@
++ 	}
++ 	#endif
++ 	ui_draw_title(f, 0, y + 1, w, prefix, name, ui_col.fg);
++-	gfx_hline(0, y + f->h + 1, w, ui_col.line);
+++	if (!mu_bar())
+++		gfx_hline(0, y + f->h + 1, w, ui_col.line);
++ 	return y + f->h + 2;
++ }
++ 
++--- a/core/ui/ui_screens.h
+++++ b/core/ui/ui_screens.h
++@@ -237,6 +237,8 @@
++ bool ui_home_name_first_available(void);
++ void ui_home_name_first_set(bool on);
++ #endif
+++// Settings > Display > Modern status bar (modern_ui.inc)
+++void ui_modern_bar_set(bool on);
++ // Color displays (Settings > Display): the highlight color (UI_ACCENT_*, ui_svc.h) for list and tile focus and Home's
++ // channel number, and whether the status strip is filled with it. Both re-apply the theme's colors
++ void ui_accent_set(uint8_t accent);
++@@ -274,6 +276,7 @@
++ 	uint8_t flags;
++ } ui_item_t;
++ 
+++
++ typedef void (*ui_item_fn)(uint16_t i, ui_item_t *it);
++ 
++ typedef struct {
++--- a/core/ui/ui_svc.h
+++++ b/core/ui/ui_svc.h
++@@ -519,6 +519,7 @@
++ 	// The VFO's automatic step in the AM air band (Settings > Talk, CONFIG_AM_RX; radio_settings_t.airband_step), in 10 Hz
++ 	// units like the VFO step: 2500 (25 kHz) or 833 (the 8.33 kHz grid)
++ 	UI_SET_AIRBAND_STEP,
+++	UI_SET_MODERN_BAR,	// the status bar's modern look (Settings > Display; settings_t.home_flags)
++ 	UI_SET_COUNT
++ } ui_setting_t;
++ 
++--- a/core/ui/ui_svc_storage.c
+++++ b/core/ui/ui_svc_storage.c
++@@ -333,6 +333,9 @@
++ 	case UI_SET_SCAN_CHANNEL_NUMBER:
++ 		settings_read(&st);
++ 		return !(st.home_flags & SETTINGS_HOME_NO_SCAN_NUMBER);
+++	case UI_SET_MODERN_BAR:
+++		settings_read(&st);
+++		return (st.home_flags & SETTINGS_HOME_MODERN_BAR) != 0;
++ #if CONFIG_DMR_REPLAY
++ 	case UI_SET_DMR_REPLAY:
++ 		return ui_svc_view.dmr.replay_enabled;
++@@ -612,6 +615,12 @@
++ 		settings_end(hal_millis());
++ 		return true;
++ 	}
+++	case UI_SET_MODERN_BAR:
+++		st = settings_begin();
+++		st->home_flags = (uint8_t)(value != 0 ? st->home_flags | SETTINGS_HOME_MODERN_BAR :
+++					   st->home_flags & ~SETTINGS_HOME_MODERN_BAR);
+++		settings_end(hal_millis());
+++		return true;
++ 	case UI_SET_SCAN_CHANNEL_NUMBER:
++ 		st = settings_begin();
++ 		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
++--- a/tests/host/Makefile
+++++ b/tests/host/Makefile
++@@ -2185,3 +2185,8 @@
++ run-hrc-fm-rx: hrc7000FmRxTest
++ 	./hrc7000FmRxTest
++ .PHONY: run-hrc-fm-rx
+++
+++# The simulator as the DM-32 ships: the Pink and Bubble styles built in, Bubble Pink the default
+++uiSimBubble: uiSim.c $(UIDEPS) $(CJK)
+++	$(CC) $(UIFLAGS) -DCONFIG_HOTSPOT_M17=1 -DCONFIG_AIR=1 -DCONFIG_AIR_AES=0 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_UI_BUBBLES=1 \
+++		-DCONFIG_UI_BUBBLE_FONT=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_SPLASH_IMAGE=1 -o $@ uiSim.c $(UIAPP) $(CJK) -lz -lm
++--- a/tests/host/sim/ui_sim.c
+++++ b/tests/host/sim/ui_sim.c
++@@ -4479,6 +4479,18 @@
++ 		advance(200);
++ 		return true;
++ 	}
+++	// Settings > Display > Modern status bar
+++	if (strcmp(t, "bar") == 0 && arg != NULL) {
+++		int v = strcmp(arg, "on") == 0 ? 1 : strcmp(arg, "off") == 0 ? 0 : -1;
+++		if (v < 0) {
+++			snprintf(err, len, "bar: on or off");
+++			return false;
+++		}
+++		ui_svc_setting_set(UI_SET_MODERN_BAR, v);
+++		ui_apply_setting(UI_SET_MODERN_BAR, v);
+++		advance(200);
+++		return true;
+++	}
++ 	if (strcmp(t, "battery") == 0 && arg != NULL) {
++ 		view.battery_pct = (uint8_t)atoi(arg);
++ 		advance(1100);
++--- a/tests/host/uiFlowTest.c
+++++ b/tests/host/uiFlowTest.c
++@@ -3516,6 +3516,31 @@
++ #endif
++ }
++ 
+++// Settings > Display > Modern status bar: the state as a capsule only while something happens, the menus unchanged
+++static void modern_look_checks(void)
+++{
+++#if CONFIG_UI_COLOR
+++	char err[256] = "";
+++	static const char *const paths[][2] = {
+++		{ "the modern bar hides IDLE", "bar:on expect:hides=IDLE expect:shows=DMR" },
+++		{ "the modern bar shows TX", "bar:on down pttdown expect:shows=TX pttup" },
+++		{ "the menus as before", "bar:on ok expect:focus=Contacts 6 expect:screen=tools back back" },
+++		{ "off: the bar as before", "bar:off expect:shows=IDLE" },
+++	};
+++	for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+++		sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+++		if (!sim_run(paths[i][1], err, sizeof err)) {
+++			printf("FAIL modern bar: %s: %s\n", paths[i][0], err);
+++			fails++;
+++		} else {
+++			printf("# PASS modern bar: %s\n", paths[i][0]);
+++		}
+++	}
+++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+++	sim_run("bar:off", err, sizeof err);
+++#endif
+++}
+++
++ static void wiresx_saved_checks(void)
++ {
++ #if CONFIG_YSF
++@@ -3594,6 +3619,7 @@
++ 	scan_and_dv_checks();
++ 	wiresx_saved_checks();
++ 	usb_settings_checks();
+++	modern_look_checks();
++ #if CONFIG_DSTAR
++ 	dstar_received_checks();
++ #endif
+diff --git a/integration/current/usb-settings.patch b/integration/current/usb-settings.patch
+new file mode 100644
+index 0000000..372b78f
+--- /dev/null
++++ b/integration/current/usb-settings.patch
+@@ -0,0 +1,482 @@
++--- a/core/ui/ui_menus.c
+++++ b/core/ui/ui_menus.c
++@@ -10261,6 +10261,96 @@
++ 	}
++ }
++ 
+++// ---- Settings over USB (debuglink_settings.c): the menu's own rows, so a CPS shows what the radio does ----
+++
+++bool ui_set_info(uint8_t g, uint8_t i, ui_set_info_t *out)
+++{
+++	const set_item_t *s = g + 1u < GROUPS ? set_nth(g, i) : NULL;	// the zone scan page is a Tools page
+++	if (s == NULL)
+++		return false;
+++	memset(out, 0, sizeof *out);
+++	out->type = s->type;
+++	out->id = s->id;
+++	out->name = set_name(s, true);
+++	if (s->type == ST_ACTION)
+++		return true;
+++	out->value = ui_svc_setting_get(s->id);
+++	out->dim = set_why_not(s) != NULL;
+++	if (s->type == ST_LIST) {
+++		out->n = s->n;
+++	} else {
+++		out->min = s->min;
+++		out->max = s->max;
+++		out->step = s->step;
+++		out->unit = s->unit;
+++	}
+++	set_value_text(s, out->value, out->text, sizeof out->text);
+++	return true;
+++}
+++
+++const char *ui_set_choice(uint8_t g, uint8_t i, uint8_t k, int16_t *value)
+++{
+++	const set_item_t *s = g + 1u < GROUPS ? set_nth(g, i) : NULL;
+++	if (s == NULL || s->type != ST_LIST || k >= s->n)
+++		return NULL;
+++	*value = s->values[k];
+++#if CONFIG_KEY_ASSIGN
+++	if (s->id >= UI_SET_KEY_FIRST && s->id <= UI_SET_KEY_LAST && !ui_svc_key_offered(s->id, s->values[k]))
+++		return "";	// not offered for this key: the CPS leaves it out
+++#endif
+++	return tr_en(s->names[k]);
+++}
+++
+++// The shown row with this setting id, NULL when none (or it is greyed out on this radio)
+++static const set_item_t *set_by_id(uint8_t id)
+++{
+++	for (uint8_t g = 0; g + 1u < GROUPS; g++) {
+++		const set_item_t *s;
+++		for (uint16_t i = 0; (s = set_nth(g, i)) != NULL; i++) {
+++			if (s->type != ST_ACTION && s->id == id)
+++				return set_why_not(s) == NULL ? s : NULL;
+++		}
+++	}
+++	return NULL;
+++}
+++
+++bool ui_set_remote_ok(uint8_t id, int32_t v)
+++{
+++	const set_item_t *s = set_by_id(id);
+++	if (s == NULL)
+++		return false;
+++	switch (s->type) {
+++	case ST_TOGGLE:
+++		return v == 0 || v == 1;
+++	case ST_NUMBER:
+++		return v >= s->min && v <= s->max;
+++	case ST_LIST:
+++		for (uint8_t k = 0; k < s->n; k++) {
+++			if (s->values[k] != v)
+++				continue;
+++#if CONFIG_KEY_ASSIGN
+++			if (id >= UI_SET_KEY_FIRST && id <= UI_SET_KEY_LAST)
+++				return ui_svc_key_offered(id, v);
+++#endif
+++			return true;
+++		}
+++		return false;
+++	default:
+++		return false;
+++	}
+++}
+++
+++// On the UI task (UI_EV_REMOTE_SETTING): stored and acted on as the row's own OK does
+++bool ui_set_remote(uint8_t id, int32_t v)
+++{
+++	if (!ui_set_remote_ok(id, v))
+++		return false;
+++	const set_item_t *s = set_by_id(id);
+++	if (ui_svc_setting_get(id) != v)
+++		set_store(s, v);
+++	return true;
+++}
+++
++ static void group_select(uint16_t i, bool hold)
++ {
++ 	const set_item_t *s = set_item_at(i);
++--- a/core/ui/ui_nav.h
+++++ b/core/ui/ui_nav.h
++@@ -238,6 +238,26 @@
++ void ui_filter_reset(void);
++ void ui_filter_rebuild(void);
++ void ui_menus_save_failed(void);	// a codeplug write failed: what waited for it is dropped (ui_menus.c)
+++#if CONFIG_UI_SETTINGS
+++// Settings over USB (ui_menus.c, debuglink_settings.c): row i of Settings group g (ui_set_group_count groups,
+++// ui_set_item_count rows each, hidden rows left out) as the menu shows it. type: 0 toggle, 1 list, 2 number, 3 action
+++typedef struct {
+++	uint8_t type, id, n;		// n: a list's choices (ui_set_choice)
+++	bool dim;			// greyed out on this radio (not in this build, or nothing to set)
+++	int16_t min, max, step;		// a number's
+++	const char *name, *unit;	// English; unit NULL for none
+++	int32_t value;
+++	char text[24];			// the value as the row shows it
+++} ui_set_info_t;
+++bool ui_set_info(uint8_t g, uint8_t i, ui_set_info_t *out);
+++// A list's choice k: its English name and value; "" for one not offered here (a key's), NULL past the end
+++const char *ui_set_choice(uint8_t g, uint8_t i, uint8_t k, int16_t *value);
+++bool ui_set_remote_ok(uint8_t id, int32_t v);	// a shown, settable row has id and takes v (any task)
+++bool ui_set_remote(uint8_t id, int32_t v);	// stored and applied as the menu does (the UI task only)
+++uint8_t ui_set_group_count(void);
+++uint8_t ui_set_item_count(uint8_t g);
+++tr_id_t ui_set_group_name(uint8_t g);
+++#endif
++ #if CONFIG_ZONE_EDIT
++ // A list shows again, or the codeplug changed under it (ui_menus.c): the zone editor's focus follows its change
++ void ui_menus_resume(void);
++--- a/core/ui/ui_svc.h
+++++ b/core/ui/ui_svc.h
++@@ -576,6 +576,7 @@
++ 				// says why
++ 	UI_EV_APPLY_THEME,
++ 	UI_EV_CODEPLUG_FOREIGN,	// a codeplug write is held: ask what to do with another firmware's codeplug
+++	UI_EV_REMOTE_SETTING,	// a CPS set setting id to (int32_t)ms over USB (debuglink_settings.c): ui_set_remote
++ } ui_event_kind_t;
++ 
++ typedef struct {
++--- a/core/ui/ui_app.c
+++++ b/core/ui/ui_app.c
++@@ -788,6 +788,11 @@
++ 	case UI_EV_APPLY_THEME:
++ 		ui_apply_setting(UI_SET_THEME, ui_svc_setting_get(UI_SET_THEME));
++ 		break;
+++#if CONFIG_UI_SETTINGS
+++	case UI_EV_REMOTE_SETTING:
+++		(void)ui_set_remote((uint8_t)ev->id, (int32_t)ev->ms);
+++		break;
+++#endif
++ 	case UI_EV_CODEPLUG_FOREIGN:
++ 		ui_st.toast = NULL;	// the screen that asked may have said "Saved": the question says what happens
++ 		if (stack[sp].scr != SCR_CP_FOREIGN)
++--- a/core/debuglink/debuglink.c
+++++ b/core/debuglink/debuglink.c
++@@ -892,6 +892,8 @@
++ 		return debuglink_cmd_hwopt(req, len, out, cap);
++ 	case DL_CMD_SATELLITE:
++ 		return debuglink_cmd_satellite(req, len, out, cap);
+++	case DL_CMD_SETTINGS:
+++		return debuglink_cmd_settings(req, len, out, cap);
++ #if CONFIG_AIR_RAW
++ 	case DL_CMD_AIR:
++ 		return debuglink_cmd_air(req, len, out, cap);
++--- a/core/debuglink/debuglink.h
+++++ b/core/debuglink/debuglink.h
++@@ -143,6 +143,8 @@
++ size_t debuglink_cmd_audio_probe(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
++ // Satellite TLE transaction protocol (debuglink_satellite.c); unavailable without CONFIG_SATELLITE_TLE
++ size_t debuglink_cmd_satellite(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
+++// The Settings menu's rows over USB (debuglink_settings.c); unavailable without CONFIG_UI_SETTINGS
+++size_t debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
++ // The dmr_ext section (debuglink_view_ext.c): emergency state, alert and settings, the ETSI data counters, CW ID
++ void debuglink_view_dmr_ext(dl_text_t *t);
++ // The roam section (debuglink_view_roam.c); built without CONFIG_DMR_ROAMING it says "roam.built=0"
++--- a/core/debuglink/debuglink_proto.h
+++++ b/core/debuglink/debuglink_proto.h
++@@ -39,8 +39,12 @@
++ 	DL_CMD_CPKV		= 0x23,	// a key of the codeplug settings area: read, write, remove (debuglink_cpkv.c, 3.27)
++ 	DL_CMD_AIR		= 0x24,	// the air interface on the bench: tap, session, RX, TX (CONFIG_AIR_RAW; debuglink_air.c, 3.28)
++ 	DL_CMD_SATELLITE	= 0x26,	// selected satellite TLE records (debuglink_satellite.c; CONFIG_SATELLITE_TLE, 3.30)
+++	DL_CMD_SETTINGS		= 0x27,	// the Settings menu's rows: list, choices, set (debuglink_settings.c)
++ };
++ 
+++// DL_CMD_SETTINGS operations (first payload byte; debuglink_settings.c)
+++enum { DL_SETTINGS_GROUPS = 0, DL_SETTINGS_ROWS = 1, DL_SETTINGS_CHOICES = 2, DL_SETTINGS_SET = 3 };
+++
++ // DL_CMD_T3 operations (first payload byte; docs/spec/debuglink.md 3.26). Little endian
++ enum {
++ 	DL_T3_RESET = 1,	// the staged system back to empty
++--- a/core/debuglink/debuglink_settings.c
+++++ b/core/debuglink/debuglink_settings.c
++@@ -0,0 +1,121 @@
+++// SPDX-License-Identifier: GPL-3.0-or-later
+++// DL_CMD_SETTINGS: the Settings menu over USB, row by row as the radio shows it, so a CPS can show and change every
+++// setting the radio has (DM-32 Studio). Reads run on the host task; a change goes to the UI task as an event and is
+++// stored and applied there exactly as the row's own OK would (ui_set_remote)
+++//
+++// Requests (first byte the operation):
+++//   GROUPS                 -> "groups=N\n" then "g<k>=<rows>|<name>\n"
+++//   ROWS g, first          -> "r<i>=<type>,<id>,<value>,<dim>,<min>,<max>,<step>,<choices>|<name>|<unit>|<shown>\n",
+++//                             and "next=<i>\n" when the reply was full (ask again from there)
+++//   CHOICES g, i, first    -> "c=<value>|<name>\n" per choice offered here, "next=<k>\n" when full
+++//   SET id, value i32 LE   -> status only: OK queued, BAD_ARG not a shown row or not a value it takes, BUSY queue full
+++#include <string.h>
+++#include "config.h"
+++#include "debuglink/debuglink.h"
+++#include "debuglink/debuglink_proto.h"
+++#include "debuglink/dl_fmt.h"
+++#include "debuglink/dl_frame.h"
+++#include "ui/i18n.h"
+++#include "ui/ui_svc.h"
+++#include "ui/ui_nav.h"
+++
+++#if CONFIG_UI_SETTINGS
+++static size_t text_reply(const dl_text_t *t)
+++{
+++	return 1u + t->len;
+++}
+++
+++static void row_line(dl_text_t *t, uint8_t i, const ui_set_info_t *s)
+++{
+++	dl_text(t, "r%u=%u,%u,%ld,%u,%d,%d,%d,%u|%s|%s|%s\n", i, s->type, s->id, (long)s->value, s->dim ? 1u : 0u,
+++		s->min, s->max, s->step, s->n, s->name != NULL ? s->name : "", s->unit != NULL ? s->unit : "", s->text);
+++}
+++
+++size_t __attribute__((noinline)) debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
+++{
+++	dl_text_t t;
+++	if (len < 1u || cap < 32u) {
+++		out[0] = DL_ST_BAD_ARG;
+++		return 1;
+++	}
+++	out[0] = DL_ST_OK;
+++	dl_text_init(&t, (char *)out + 1, cap - 1u - 12u);	// room kept for next=
+++	switch (req[0]) {
+++	case DL_SETTINGS_GROUPS: {
+++		uint8_t n = ui_set_group_count();
+++		dl_text(&t, "groups=%u\n", n);
+++		for (uint8_t g = 0; g < n; g++)
+++			dl_text(&t, "g%u=%u|%s\n", g, ui_set_item_count(g), tr_en(ui_set_group_name(g)));
+++		return text_reply(&t);
+++	}
+++	case DL_SETTINGS_ROWS: {
+++		if (len < 3u || req[1] >= ui_set_group_count())
+++			break;
+++		uint8_t n = ui_set_item_count(req[1]);
+++		for (uint8_t i = req[2]; i < n; i++) {
+++			ui_set_info_t s;
+++			size_t before = t.len;
+++			if (!ui_set_info(req[1], i, &s))
+++				break;
+++			row_line(&t, i, &s);
+++			if (t.full) {
+++				t.len = before;
+++				t.full = false;
+++				t.cap += 12u;
+++				dl_text(&t, "next=%u\n", i);
+++				break;
+++			}
+++		}
+++		return text_reply(&t);
+++	}
+++	case DL_SETTINGS_CHOICES: {
+++		if (len < 4u || req[1] >= ui_set_group_count())
+++			break;
+++		int16_t v;
+++		const char *name;
+++		for (uint8_t k = req[3]; (name = ui_set_choice(req[1], req[2], k, &v)) != NULL; k++) {
+++			if (name[0] == '\0')
+++				continue;
+++			size_t before = t.len;
+++			dl_text(&t, "c=%d|%s\n", v, name);
+++			if (t.full) {
+++				t.len = before;
+++				t.full = false;
+++				t.cap += 12u;
+++				dl_text(&t, "next=%u\n", k);
+++				break;
+++			}
+++		}
+++		return text_reply(&t);
+++	}
+++	case DL_SETTINGS_SET: {
+++		if (len < 6u)
+++			break;
+++		int32_t v = (int32_t)((uint32_t)req[2] | ((uint32_t)req[3] << 8) | ((uint32_t)req[4] << 16) |
+++				      ((uint32_t)req[5] << 24));
+++		if (!ui_set_remote_ok(req[1], v))
+++			break;
+++		ui_event_t ev;
+++		memset(&ev, 0, sizeof ev);
+++		ev.kind = UI_EV_REMOTE_SETTING;
+++		ev.id = req[1];
+++		ev.ms = (uint32_t)v;
+++		out[0] = ui_notify(&ev) ? DL_ST_OK : DL_ST_BUSY;
+++		return 1;
+++	}
+++	default:
+++		break;
+++	}
+++	out[0] = DL_ST_BAD_ARG;
+++	return 1;
+++}
+++#else
+++size_t debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
+++{
+++	(void)req;
+++	(void)len;
+++	(void)cap;
+++	out[0] = DL_ST_UNAVAILABLE;
+++	return 1;
+++}
+++#endif
++--- a/tests/host/uiFlowTest.c
+++++ b/tests/host/uiFlowTest.c
++@@ -3376,6 +3376,146 @@
++ }
++ #endif
++ 
+++// Settings over USB (DM-32 Studio): every shown row listed as the menu has it, and a change made through the UI task
+++#if TEST_DL_SETTINGS
+++#include "debuglink/debuglink.h"
+++#include "debuglink/debuglink_proto.h"
+++#include "debuglink/dl_frame.h"
+++
+++static size_t dl_settings(const uint8_t *req, uint16_t len, char *text)
+++{
+++	static uint8_t out[1024];
+++	size_t n = debuglink_cmd_settings(req, len, out, sizeof out);
+++	if (text != NULL) {
+++		memcpy(text, out + 1, n - 1);
+++		text[n - 1] = '\0';
+++	}
+++	return out[0];
+++}
+++#endif
+++
+++static void usb_settings_checks(void)
+++{
+++#if CONFIG_UI_SETTINGS
+++	char err[256] = "";
+++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+++	int found = -1, fg = -1, fi = -1, rows = 0, num_g = -1, num_i = -1;
+++	ui_set_info_t num;
+++	for (uint8_t g = 0; g < ui_set_group_count(); g++) {
+++		for (uint8_t i = 0; i < ui_set_item_count(g); i++) {
+++			ui_set_info_t s;
+++			if (!ui_set_info(g, i, &s)) {
+++				printf("FAIL USB settings: row %u/%u listed but not described\n", g, i);
+++				fails++;
+++				continue;
+++			}
+++			rows++;
+++			if (s.type == 1 && s.id == UI_SET_RADIO_LED_MODE)
+++				found = s.id, fg = g, fi = i;
+++			if (s.type == 2 && !s.dim && num_g < 0 && s.max > s.min)
+++				num = s, num_g = g, num_i = i;
+++		}
+++	}
+++	if (rows < 40 || found < 0 || num_g < 0) {
+++		printf("FAIL USB settings: %d rows, Status LEDs %s, a number row %s\n", rows, found < 0 ? "missing" : "found",
+++		       num_g < 0 ? "missing" : "found");
+++		fails++;
+++		return;
+++	}
+++	printf("# PASS USB settings: %d rows described\n", rows);
+++	if (ui_set_info((uint8_t)ui_set_group_count(), 0, &num) || ui_set_info(0, 200, &num)) {
+++		printf("FAIL USB settings: a row past the end described\n");
+++		fails++;
+++	}
+++	ui_set_info(num_g, num_i, &num);
+++
+++	// Choices: the list's own values; one not among them and an id with no row are refused
+++	int16_t v0, v1;
+++	if (ui_set_choice(fg, fi, 0, &v0) == NULL || ui_set_choice(fg, fi, 1, &v1) == NULL) {
+++		printf("FAIL USB settings: Status LEDs has no choices\n");
+++		fails++;
+++		return;
+++	}
+++	int32_t cur = ui_svc_setting_get(UI_SET_RADIO_LED_MODE);
+++	int32_t want = cur == v0 ? v1 : v0;
+++	if (!ui_set_remote_ok(UI_SET_RADIO_LED_MODE, want) || ui_set_remote_ok(UI_SET_RADIO_LED_MODE, 1234) ||
+++	    ui_set_remote_ok(UI_SET_COUNT, 0) || ui_set_remote_ok(num.id, num.max + 1) ||
+++	    !ui_set_remote_ok(num.id, num.min)) {
+++		printf("FAIL USB settings: value checks\n");
+++		fails++;
+++	} else {
+++		printf("# PASS USB settings: values checked against the row\n");
+++	}
+++#if TEST_DL_SETTINGS
+++	char text[1100];
+++	uint8_t q[8] = { DL_SETTINGS_GROUPS };
+++	if (dl_settings(q, 1, text) != DL_ST_OK || strstr(text, "groups=") == NULL || strstr(text, "|Display\n") == NULL) {
+++		printf("FAIL USB settings: GROUPS: %s\n", text);
+++		fails++;
+++	}
+++	q[0] = DL_SETTINGS_ROWS; q[1] = (uint8_t)fg; q[2] = 0;
+++	char line[48];
+++	snprintf(line, sizeof line, "r%d=1,%d,", fi, UI_SET_RADIO_LED_MODE);
+++	if (dl_settings(q, 3, text) != DL_ST_OK || strstr(text, line) == NULL || strstr(text, "|Status LEDs|") == NULL) {
+++		printf("FAIL USB settings: ROWS: %s\n", text);
+++		fails++;
+++	}
+++	q[0] = DL_SETTINGS_CHOICES; q[1] = (uint8_t)fg; q[2] = (uint8_t)fi; q[3] = 0;
+++	snprintf(line, sizeof line, "c=%d|", v1);
+++	if (dl_settings(q, 4, text) != DL_ST_OK || strstr(text, line) == NULL) {
+++		printf("FAIL USB settings: CHOICES: %s\n", text);
+++		fails++;
+++	}
+++	// Every group's rows fit or say where to go on, and each line names its row
+++	for (uint8_t g = 0; g < ui_set_group_count(); g++) {
+++		int seen = 0;
+++		q[0] = DL_SETTINGS_ROWS; q[1] = g; q[2] = 0;
+++		for (int guard = 0; guard < 8; guard++) {
+++			dl_settings(q, 3, text);
+++			for (char *p = text; (p = strstr(p, "\nr")) != NULL || (p == NULL && 0); p++)
+++				seen++;
+++			seen += text[0] == 'r';
+++			char *nx = strstr(text, "next=");
+++			if (nx == NULL)
+++				break;
+++			q[2] = (uint8_t)atoi(nx + 5);
+++		}
+++		if (seen != ui_set_item_count(g)) {
+++			printf("FAIL USB settings: group %u: %d rows over USB, %u on the radio\n", g, seen, ui_set_item_count(g));
+++			fails++;
+++		}
+++	}
+++	uint8_t bad[6] = { DL_SETTINGS_SET, UI_SET_RADIO_LED_MODE, 0xD2, 0x04, 0, 0 };	// 1234
+++	uint8_t set[6] = { DL_SETTINGS_SET, UI_SET_RADIO_LED_MODE, (uint8_t)want, (uint8_t)(want >> 8), 0, 0 };
+++	if (dl_settings(bad, 6, NULL) != DL_ST_BAD_ARG || dl_settings(set, 6, NULL) != DL_ST_OK) {
+++		printf("FAIL USB settings: SET status\n");
+++		fails++;
+++	}
+++#else
+++	ui_event_t ev = { .kind = UI_EV_REMOTE_SETTING, .id = UI_SET_RADIO_LED_MODE, .ms = (uint32_t)want };
+++	ui_notify(&ev);
+++#endif
+++	if (ui_svc_setting_get(UI_SET_RADIO_LED_MODE) != cur) {
+++		printf("FAIL USB settings: stored before the UI task took it\n");
+++		fails++;
+++	}
+++	if (!sim_run("wait:200", err, sizeof err) || ui_svc_setting_get(UI_SET_RADIO_LED_MODE) != want) {
+++		printf("FAIL USB settings: the change didn't reach the setting (%ld, wanted %ld) %s\n",
+++		       (long)ui_svc_setting_get(UI_SET_RADIO_LED_MODE), (long)want, err);
+++		fails++;
+++	} else {
+++		printf("# PASS USB settings: a change goes through the UI task\n");
+++	}
+++	// The menu shows it
+++	char path[96];
+++	snprintf(path, sizeof path, "expect:screen=home");
+++	if (!sim_run(path, err, sizeof err)) {
+++		printf("FAIL USB settings: Home after a change: %s\n", err);
+++		fails++;
+++	}
+++#endif
+++}
+++
++ static void wiresx_saved_checks(void)
++ {
++ #if CONFIG_YSF
++@@ -3453,6 +3593,7 @@
++ #endif
++ 	scan_and_dv_checks();
++ 	wiresx_saved_checks();
+++	usb_settings_checks();
++ #if CONFIG_DSTAR
++ 	dstar_received_checks();
++ #endif
++--- a/tests/host/Makefile
+++++ b/tests/host/Makefile
++@@ -922,7 +922,8 @@
++ 	./uiFlowTestBubbleCompact --bubbles
++ 
++ uiFlowTest: uiFlowTest.c $(UIDEPS)
++-	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
+++	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DTEST_DL_SETTINGS=1 -o $@ uiFlowTest.c $(UIAPP) \
+++		$(CORE)/debuglink/debuglink_settings.c $(CORE)/debuglink/dl_fmt.c -lz -lm
++ 
++ TESTS += uiFlowTestDstar
++ uiFlowTestDstar: uiFlowTest.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/dstar/dstar_codeplug.h $(CORE)/aprs/aprs_fmt.c
+diff --git a/integration/current/ysf-room-channels.patch b/integration/current/ysf-room-channels.patch
+new file mode 100644
+index 0000000..3d8e34e
+--- /dev/null
++++ b/integration/current/ysf-room-channels.patch
+@@ -0,0 +1,416 @@
++diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
++index 7982293..140ef3b 100644
++--- a/core/radio/radio_sm.c
+++++ b/core/radio/radio_sm.c
++@@ -8444,6 +8444,21 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
++ 		deny(sm, TXDENY_NO_CODEC);	// its voice is the DMR vocoder's
++ 		return;
++ 	}
+++	// A channel that names a WIRES-X room: the first press links the node to it (radio_ysf_wx_auto), then PTT talks.
+++	// Not while scanning or watching two channels, nor while the last transmission is still ending
+++	if (sm->view.ch.mode == RADIO_MODE_YSF && !sm->view.vfo && !sm->view.scan && !dual_running(sm) && !sm->air_tx) {
+++		uint8_t wx_auto = radio_ysf_wx_auto(now_ms);
+++		if (wx_auto != RADIO_YSF_WX_TALK) {
+++			if (wx_auto == RADIO_YSF_WX_SENT) {
+++				air_key(sm, now_ms, sm->view.ch.tx_hz);
+++				if (sm->view.state != RS_TX)
+++					radio_ysf_wx_refused();
+++			}
+++			radio_ysf_poll(&sm->view.ysf);
+++			changed(sm);
+++			return;
+++		}
+++	}
++ #endif
++ #if CONFIG_AIR
++ 	if (air_mode(sm->view.ch.mode)) {
++diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
++index 1e5ff6a..b7f43e5 100644
++--- a/core/radio/radio_ysf.c
+++++ b/core/radio/radio_ysf.c
++@@ -52,6 +52,7 @@ static struct {
++ 	ysf_wx_rx_t rx;
++ 	ysf_wx_reply_t reply;
++ 	uint32_t room, started_ms;
+++	uint32_t auto_room;	// the room a PTT on a room channel last asked for (radio_ysf_wx_auto), 0 none
++ 	uint8_t unit[YSF_WX_UNIT], sequence, command, expected;
++ 	// The RX provider fills reply while ready is false. The radio task
++ 	// copies it to view before releasing that mailbox.
++@@ -222,11 +223,26 @@ static void params_quick(ysf_engine_cfg_t *c)
++ 		ysf_callsign_pack(quick.dest, (uint8_t *)c->dest);
++ }
++ 
+++// The stored channel's WIRES-X room or node: the ID of the YSF call target its block names, 0 none (the VFO, no
+++// reference, or one that no longer resolves)
+++static uint32_t chan_room;
+++
+++static uint32_t room_id(codeplug_ref_t ref)
+++{
+++	codeplug_rec_head_t h;
+++	uint8_t addr[4u + CODEPLUG_REC_HDR];
+++	if (ref.index == 0u || codeplug_target(ref, CODEPLUG_KIND_YSF, &h, addr, 4u) < 4)
+++		return 0u;
+++	uint32_t id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
+++	return id <= YSF_WX_ID_MAX ? id : 0u;
+++}
+++
++ static void params_channel(const channel_t *ch, uint16_t number, ysf_engine_cfg_t *c)
++ {
++ 	ysf_conv_cfg_t cc;
++ 
++ 	memset(c, 0, sizeof(*c));
+++	chan_room = 0u;
++ 	c->silence = dmr_ambe_silence;
++ 	c->cm = YSF_CM_GROUP;
++ 	c->mr = YSF_MR_DIRECT;
++@@ -238,6 +254,7 @@ static void params_channel(const channel_t *ch, uint16_t number, ysf_engine_cfg_
++ 		ysf_callsign_pack(cc.conv.dest, (uint8_t *)c->dest);
++ 		callsigns_to_cfg(NULL, &cc.id, c);
++ 		params_quick(c);
+++		chan_room = room_id(cc.conv.room);
++ 		return;
++ 	}
++ 	c->dt = set.dt;
++@@ -381,10 +398,36 @@ static void wx_reset(void)
++ 	__atomic_store_n(&wx.expected, 0, __ATOMIC_RELEASE);
++ 	__atomic_store_n(&wx.ready, false, __ATOMIC_RELEASE);
++ 	wx.staged = wx.transmitting = false;
+++	wx.auto_room = 0u;
++ 	memset(&wx.view, 0, sizeof(wx.view));
++ }
++ 
+++static bool wx_stage(uint8_t command, uint32_t room, uint32_t now_ms);
+++
++ bool radio_ysf_wx_stage(uint8_t command, uint32_t room, uint32_t now_ms)
+++{
+++	wx.auto_room = 0u;	// a request from the menu: a room channel asks again at its next PTT
+++	return wx_stage(command, room, now_ms);
+++}
+++
+++uint32_t radio_ysf_channel_room(void) { return eng != NULL ? chan_room : 0u; }
+++
+++uint8_t radio_ysf_wx_auto(uint32_t now_ms)
+++{
+++	uint32_t room = radio_ysf_channel_room();
+++	if (room == 0u)
+++		return RADIO_YSF_WX_TALK;
+++	if (wx.view.state == RADIO_WX_WAITING)
+++		return RADIO_YSF_WX_HOLD;	// a request is out: this press neither talks nor asks again
+++	if (wx.view.state == RADIO_WX_LINKED && wx.view.room == room)
+++		return RADIO_YSF_WX_TALK;
+++	if (wx.auto_room == room)
+++		return RADIO_YSF_WX_TALK;	// asked already and the node didn't take it: talk, never locked out
+++	wx.auto_room = room;
+++	return wx_stage(YSF_WX_LINK, room, now_ms) ? RADIO_YSF_WX_SENT : RADIO_YSF_WX_TALK;
+++}
+++
+++static bool wx_stage(uint8_t command, uint32_t room, uint32_t now_ms)
++ {
++ 	if (wx.view.state == RADIO_WX_WAITING || !eng ||
++ 	    (eng->session.fit & (AIR_FIT_RX | AIR_FIT_TX)) != (AIR_FIT_RX | AIR_FIT_TX) ||
++diff --git a/core/radio/radio_ysf.h b/core/radio/radio_ysf.h
++index 3542d1d..b3d61d2 100644
++--- a/core/radio/radio_ysf.h
+++++ b/core/radio/radio_ysf.h
++@@ -125,6 +125,13 @@ void radio_ysf_monitor(bool on);
++ bool radio_ysf_poll(radio_ysf_view_t *v);
++ 
++ bool radio_ysf_wx_stage(uint8_t command, uint32_t room, uint32_t now_ms);
+++// The stored channel's WIRES-X room or node (its YSF block's call target), 0 none or on the VFO
+++uint32_t radio_ysf_channel_room(void);
+++// PTT on a YSF channel: talk, or link the node to the channel's room first. The first press on a room channel whose
+++// room the node isn't on stages the link (SENT: key the transmitter for it); while a request waits the press does
+++// nothing (HOLD); once linked there, or once the node didn't take this room after the radio asked, it talks
+++enum { RADIO_YSF_WX_TALK, RADIO_YSF_WX_SENT, RADIO_YSF_WX_HOLD };
+++uint8_t radio_ysf_wx_auto(uint32_t now_ms);
++ bool radio_ysf_wx_transmitting(void);
++ void radio_ysf_wx_refused(void);
++ void radio_ysf_wx_tick(uint32_t now_ms);
++diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
++index 858af61..3761891 100644
++--- a/core/ui/ui_app.c
+++++ b/core/ui/ui_app.c
++@@ -3344,6 +3344,43 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
++ }
++ #endif
++ 
+++#if CONFIG_YSF
+++// WIRES-X outside its menu (a room channel's first PTT links the node, radio_ysf_wx_auto): what the node said, as a
+++// toast. The menu shows the same on its Status row
+++static void wx_status_toast(const radio_view_t *v)
+++{
+++	static uint8_t last = RADIO_WX_IDLE;
+++	uint8_t state = v->ysf.wx_state;
+++	if (state == last)
+++		return;
+++	last = state;
+++	if (ui_frame()->scr == SCR_YSF_WX || state == RADIO_WX_IDLE)
+++		return;
+++	static char text[48];
+++	sbuf_t b;
+++	sb_init(&b, text, sizeof text);
+++	switch (state) {
+++	case RADIO_WX_WAITING: sb_str(&b, TR(YSF_WX_WAITING, "Waiting for node")); break;
+++	case RADIO_WX_LINKED: {
+++		radio_ysf_wx_view_t info;
+++		ui_svc_ysf_wx_info(&info);
+++		sb_str(&b, TR(YSF_WX_LINKED, "Connected"));
+++		if (info.name[0]) {
+++			sb_chr(&b, ' ');
+++			sb_str(&b, info.name);
+++		}
+++		break;
+++	}
+++	case RADIO_WX_UNLINKED: sb_str(&b, TR(YSF_WX_UNLINKED, "Disconnected")); break;
+++	case RADIO_WX_BUSY: sb_str(&b, TR(YSF_WX_BUSY, "Node busy")); break;
+++	case RADIO_WX_OFFLINE: sb_str(&b, TR(YSF_WX_OFFLINE, "Unavailable")); break;
+++	case RADIO_WX_TIMEOUT: sb_str(&b, TR(YSF_WX_NO_REPLY, "No reply")); break;
+++	default: sb_str(&b, TR(YSF_WX_REFUSED, "TX refused")); break;
+++	}
+++	ui_toast(text);
+++}
+++#endif
+++
++ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
++ {
++ 	static uint32_t serial_seen;
++@@ -3461,6 +3498,7 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
++ #endif
++ #if CONFIG_YSF
++ 	ui_ysf_recent_update(v, now);
+++	wx_status_toast(v);
++ #endif
++ #if CONFIG_P25 || CONFIG_NXDN
++ 	recent_air_update(v);
++diff --git a/core/ysf/ysf_codeplug.c b/core/ysf/ysf_codeplug.c
++index 96a9d95..c2f497b 100644
++--- a/core/ysf/ysf_codeplug.c
+++++ b/core/ysf/ysf_codeplug.c
++@@ -71,6 +71,11 @@ void ysf_conv_decode(const uint8_t *b, int len, ysf_conv_t *out)
++ 	} else {
++ 		strcpy(out->dest, YSF_CP_DEST_ALL);
++ 	}
+++	if (len >= (int)(YSF_CP_ROOM_AT + CODEPLUG_REF_LEN)) {
+++		out->room = codeplug_ref_at(&b[YSF_CP_ROOM_AT]);
+++	} else {
+++		out->room.index = out->room.check = 0;
+++	}
++ }
++ 
++ void ysf_conv_encode(const ysf_conv_t *c, uint8_t out[YSF_CP_CONV_LEN])
++diff --git a/core/ysf/ysf_codeplug.h b/core/ysf/ysf_codeplug.h
++index 0d91c7a..378958a 100644
++--- a/core/ysf/ysf_codeplug.h
+++++ b/core/ysf/ysf_codeplug.h
++@@ -8,6 +8,7 @@
++ #include <stdint.h>
++ #include <stdbool.h>
++ #include "codeplug/codeplug.h"
+++#include "codeplug/codeplug_records.h"
++ #include "ysf/ysf_frame.h"
++ 
++ #define YSF_CP_DGID_MAX		127u
++@@ -29,8 +30,13 @@ typedef struct {
++ 	uint8_t rx_dgid;	// 0: any DG-ID
++ 	uint8_t tx_dgid;	// the DG-ID sent (FICH SC)
++ 	char dest[YSF_CALLSIGN_LEN + 1];	// the destination call sign, NUL-terminated ("ALL" when unset)
+++	codeplug_ref_t room;	// the WIRES-X room or node the channel talks to (a YSF call target), index 0 = none
++ } ysf_conv_t;
++ 
+++// After the 13 bytes a writer may store the channel's room: a reference to a YSF call target (codeplug_records.h,
+++// docs/spec/channel-modes.md 5.1), 4 octets at YSF_CP_ROOM_AT. Firmware that doesn't know it keeps it (ysf_conv_save)
+++#define YSF_CP_ROOM_AT		13u
+++
++ // The radio-wide call signs: this radio's identity, NUL-terminated, empty when unset
++ typedef struct {
++ 	char src[YSF_CALLSIGN_LEN + 1];
++diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
++index 4f7c4c2..7fe94bf 100644
++--- a/tests/host/radioCoreTest.c
+++++ b/tests/host/radioCoreTest.c
++@@ -13216,6 +13216,96 @@ static void test_ysf_wiresx(void)
++ 
++ // Quick's DG-ID and destination on a stored YSF channel, as P25's: for now and dotted until a save, which writes
++ // only those fields. The tag layer is the real one here: a saved channel reads back with them
+++// A stored YSF channel that names a WIRES-X room (its block's call target reference, ysf_codeplug.h): the first PTT
+++// links the node to the room instead of talking, PTT held meanwhile sends nothing more, then PTT talks. A room the node
+++// didn't take after the radio asked never locks the channel out: the next press talks
+++static void test_ysf_room_channel(void)
+++{
+++	static const char identity[] = "XE1ABC    DOWN      UP        ";
+++	setup_codeplug();
+++	cp_radio_name = "xe1abc";
+++	add(3, "KC-WIDE", 446100000, RADIO_MODE_DMR, false, 2);
+++	ysf_conv_t conv = { .dt = YSF_DT_VD_MODE2 };
+++	strcpy(conv.dest, "ALL");
+++	CHECK(ysf_conv_save(3, &chans[3], &conv));
+++	uint8_t rec[CODEPLUG_REC_HDR + 5u];
+++	memset(rec, 0xFF, sizeof rec);
+++	rec[0] = CODEPLUG_KIND_YSF;
+++	rec[1] = CODEPLUG_TARGET_GROUP;
+++	memcpy(&rec[2], "KC-WIDE", 7);
+++	rec[18] = (uint8_t)32453u;
+++	rec[19] = (uint8_t)(32453u >> 8);
+++	rec[20] = rec[21] = 0;
+++	kv_t3_set((uint16_t)(CODEPLUG_KEY_TARGET + 4u), rec, sizeof rec);
+++	uint8_t blk[YSF_CP_CONV_LEN + CODEPLUG_REF_LEN];
+++	ysf_conv_encode(&conv, blk);
+++	uint16_t check = codeplug_name_check("KC-WIDE");
+++	blk[YSF_CP_ROOM_AT] = 5;	// slot 4 + 1
+++	blk[YSF_CP_ROOM_AT + 1] = 0;
+++	blk[YSF_CP_ROOM_AT + 2] = (uint8_t)check;
+++	blk[YSF_CP_ROOM_AT + 3] = (uint8_t)(check >> 8);
+++	const codeplug_tag_t t = { .kind = CODEPLUG_KIND_YSF, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
+++	CHECK(codeplug_tag_write(3, chans[3].name, &t, blk, sizeof blk));
+++	kv_t3_set(CODEPLUG_KEY_MODE_SET + CODEPLUG_KIND_YSF, identity, sizeof identity - 1);
+++	ysf_conv_cfg_t cc;
+++	CHECK(ysf_conv_load(3, &chans[3], &cc) && cc.conv.room.index == 5 && cc.conv.room.check == check);
+++	start();
+++	sm.set.talk_permit = false;
+++	req(RREQ_ZONE_POS, 2);
+++	run(100);
+++	CHECK(sm.view.channel_number == 3 && sm.view.ch.mode == RADIO_MODE_YSF && radio_ysf_running());
+++	CHECK(radio_ysf_channel_room() == 32453);
+++
+++	// The first press: the link request, keyed by the radio (tx_auto), not voice
+++	req(RREQ_PTT, 1);
+++	CHECK(sm.view.state == RS_TX && sm.view.tx_auto && hw.keyed);
+++	run(1500);
+++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_WAITING);	// PTT still held: nothing more went out
+++	wx_reply_on_air(0x41, '3', 0, 0);
+++	radio_ysf_wx_view_t wx;
+++	radio_get_ysf_wx(&wx);
+++	CHECK(sm.view.ysf.wx_state == RADIO_WX_LINKED && wx.room == 32453);
+++	CHECK(!hw.keyed);
+++	req(RREQ_PTT, 0);
+++	run(100);
+++
+++	// Linked there: PTT talks
+++	req(RREQ_PTT, 1);
+++	run(200);
+++	CHECK(hw.keyed && sm.view.state == RS_TX && !sm.view.tx_auto);
+++	req(RREQ_PTT, 0);
+++	run(500);
+++	CHECK(!hw.keyed);
+++
+++	// Linked elsewhere from the menu (no answer this time): the channel asks again at its next press
+++	CHECK(radio_req_ysf_wx(YSF_WX_LINK, 11111, sm.view.ch.rx_hz));
+++	run(8000);
+++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_TIMEOUT);
+++	req(RREQ_PTT, 1);
+++	CHECK(hw.keyed && sm.view.tx_auto);
+++	run(200);
+++	req(RREQ_PTT, 0);
+++	run(8000);
+++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_TIMEOUT);
+++	// ... the node didn't answer the radio's own request for this room: the next press talks
+++	req(RREQ_PTT, 1);
+++	run(200);
+++	CHECK(hw.keyed && sm.view.state == RS_TX && !sm.view.tx_auto);
+++	req(RREQ_PTT, 0);
+++	run(500);
+++	CHECK(!hw.keyed);
+++
+++	// A target deleted from under the channel: no room, PTT talks from the first press
+++	kv_t3_set((uint16_t)(CODEPLUG_KEY_TARGET + 4u), rec, 3);
+++	req(RREQ_ZONE_POS, 1);
+++	run(100);
+++	req(RREQ_ZONE_POS, 2);
+++	run(100);
+++	CHECK(radio_ysf_channel_room() == 0);
+++	kv_t3_clear();
+++	cp_radio_name = "";
+++}
+++
++ static void test_ysf_quick(void)
++ {
++ 	radio_ysf_settings_t s;
++@@ -15044,6 +15134,7 @@ int main(int argc, char **argv)
++ 	test_ysf_vfo_tx();
++ 	test_ysf_pcm_handoff();
++ 	test_ysf_wiresx();
+++	test_ysf_room_channel();
++ 	test_ysf_quick();
++ #endif
++ #if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
++diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
++index eda6b09..9072aaf 100644
++--- a/tests/host/uiFlowTest.c
+++++ b/tests/host/uiFlowTest.c
++@@ -3405,6 +3405,13 @@ static void wiresx_saved_checks(void)
++ 			printf("# PASS WIRES-X saved rooms: %s\n", paths[i][0]);
++ 		}
++ 	}
+++	// Outside the menu the node's answer shows as a toast (a room channel's PTT links from Home)
+++	if (!sim_run("wait:7000 quick 9 down ok 0 0 0 1 4 ok back back expect:screen=home wait:6500 expect:shows=No_reply", err, sizeof err)) {
+++		printf("FAIL WIRES-X saved rooms: the answer shows on Home: %s\n", err);
+++		fails++;
+++	} else {
+++		printf("# PASS WIRES-X saved rooms: the answer shows on Home\n");
+++	}
++ 	// A codeplug written while the menu is open: the list follows it
++ 	wx_target(5, CODEPLUG_KIND_YSF, 0x01, "Added later", 40595);
++ 	if (!sim_run("quick 9 down down down down down expect:focus=Added_later down expect:focus=Test_room back back", err, sizeof err)) {
++diff --git a/tests/host/ysfCodeplugTest.c b/tests/host/ysfCodeplugTest.c
++index 1584b37..152e470 100644
++--- a/tests/host/ysfCodeplugTest.c
+++++ b/tests/host/ysfCodeplugTest.c
++@@ -90,7 +90,7 @@ static void test_vectors(void)
++ 			CHECK(c.dt == h(w[2]) && c.narrow == (h(w[3]) != 0) && c.rx_dgid == h(w[4]) && c.tx_dgid == h(w[5]) &&
++ 			      strcmp(c.dest, w[6]) == 0);
++ 		} else if (strcmp(w[0], "ysfenc") == 0) {
++-			ysf_conv_t c = { (uint8_t)h(w[1]), h(w[2]) != 0, (uint8_t)h(w[3]), (uint8_t)h(w[4]), "" };
+++			ysf_conv_t c = { (uint8_t)h(w[1]), h(w[2]) != 0, (uint8_t)h(w[3]), (uint8_t)h(w[4]), "", { 0, 0 } };
++ 			uint8_t e[YSF_CP_CONV_LEN];
++ 			strcpy(c.dest, w[5]);
++ 			ysf_conv_encode(&c, e);
++@@ -370,12 +370,49 @@ static void test_targets_each(void)
++ 	CHECK(codeplug_kv_remove(CODEPLUG_KEY_TARGET + 5u) && codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 3);
++ }
++ 
+++// A channel's room (YSF_CP_ROOM_AT): read from a longer block, none from the 13 bytes, and kept when the radio saves
+++// the channel (Quick fields, an edit on the radio)
+++static void test_conv_room(void)
+++{
+++	ysf_conv_t yc = { .dt = YSF_DT_VD_MODE2, .rx_dgid = 0, .tx_dgid = 0, .dest = "ALL" };
+++	uint8_t blk[YSF_CP_CONV_LEN + CODEPLUG_REF_LEN] = { 0 };
+++	codeplug_tag_t t = { .kind = CODEPLUG_KIND_YSF, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
+++	ysf_conv_cfg_t cfg;
+++	channel_t c;
+++	ysf_conv_t d;
+++
+++	ysf_conv_decode(blk, 0, &d);
+++	CHECK(d.room.index == 0);
+++	ysf_conv_encode(&yc, blk);
+++	ysf_conv_decode(blk, YSF_CP_CONV_LEN, &d);
+++	CHECK(d.room.index == 0 && d.room.check == 0);
+++	blk[13] = 3; blk[14] = 0; blk[15] = 0x34; blk[16] = 0x12;
+++	ysf_conv_decode(blk, YSF_CP_CONV_LEN + 3, &d);	// a reference cut short reads as none
+++	CHECK(d.room.index == 0);
+++	ysf_conv_decode(blk, sizeof blk, &d);
+++	CHECK(d.room.index == 3 && d.room.check == 0x1234 && d.dt == YSF_DT_VD_MODE2 && strcmp(d.dest, "ALL") == 0);
+++
+++	fresh();
+++	fits = true;
+++	c = make("CT Room", 438800000, 438800000);
+++	CHECK(codeplug_set_channel(12, &c));
+++	CHECK(codeplug_tag_write(12, "CT Room", &t, blk, sizeof blk));
+++	CHECK(codeplug_channel(12, &c) && ysf_conv_load(12, &c, &cfg) && cfg.conv.room.index == 3 &&
+++	      cfg.conv.room.check == 0x1234);
+++	// Saved from the radio with a new DG-ID: the room stays
+++	yc.rx_dgid = yc.tx_dgid = 20;
+++	CHECK(ysf_conv_save(12, &c, &yc));
+++	CHECK(codeplug_channel(12, &c) && ysf_conv_load(12, &c, &cfg) && cfg.conv.rx_dgid == 20 &&
+++	      cfg.conv.room.index == 3 && cfg.conv.room.check == 0x1234);
+++}
+++
++ int main(void)
++ {
++ 	test_vectors();
++ 	test_conv_load();
++ 	test_conv_save();
++ 	test_targets_each();
+++	test_conv_room();
++ 	sim_flash_free();
++ 	if (failures) {
++ 		printf("ysfCodeplugTest: %d failure(s)\n", failures);
+diff --git a/integration/current/ysf-wiresx-saved-rooms.patch b/integration/current/ysf-wiresx-saved-rooms.patch
+new file mode 100644
+index 0000000..6521531
+--- /dev/null
++++ b/integration/current/ysf-wiresx-saved-rooms.patch
+@@ -0,0 +1,498 @@
++diff --git a/core/codeplug/codeplug_records.c b/core/codeplug/codeplug_records.c
++index 837a9de..2120ff8 100644
++--- a/core/codeplug/codeplug_records.c
+++++ b/core/codeplug/codeplug_records.c
++@@ -59,6 +59,33 @@ int codeplug_target(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, ui
++ 	return record(CODEPLUG_KEY_TARGET, TARGETS_MAX, ref, kind, h, addr, cap);
++ }
++ 
+++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx)
+++{
+++	uint8_t buf[CODEPLUG_REC_HDR + 32u];
+++	codeplug_kv_cursor_t c;
+++	uint16_t key;
+++	int len, n = 0;
+++	codeplug_kv_begin(&c, CODEPLUG_KEY_TARGET, (uint16_t)(CODEPLUG_KEY_TARGET + TARGETS_MAX - 1u));
+++	while ((max == 0u || n < (int)max) && (len = codeplug_kv_next(&c, &key, buf, sizeof buf)) >= 0) {
+++		if (len < (int)CODEPLUG_REC_HDR || buf[0] != kind) {
+++			continue;
+++		}
+++		if (fn) {
+++			codeplug_rec_head_t h = { buf[0], buf[1], { 0 } };
+++			unsigned i = 0;
+++			while (i < CODEPLUG_NAME_LEN && buf[2 + i] != 0u && buf[2 + i] != 0xFFu) {
+++				h.name[i] = (char)buf[2 + i];
+++				i++;
+++			}
+++			int rest = len - (int)CODEPLUG_REC_HDR;
+++			fn((uint16_t)(key - CODEPLUG_KEY_TARGET), &h, &buf[CODEPLUG_REC_HDR],
+++			   rest < 32 ? rest : 32, ctx);
+++		}
+++		n++;
+++	}
+++	return n;
+++}
+++
++ int codeplug_target_list(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, codeplug_ref_t *refs, uint16_t max)
++ {
++ 	// The value whole on the stack: a list longer than this reader holds is cut to max (its count still says how many)
++diff --git a/core/codeplug/codeplug_records.h b/core/codeplug/codeplug_records.h
++index a2579b7..7013978 100644
++--- a/core/codeplug/codeplug_records.h
+++++ b/core/codeplug/codeplug_records.h
++@@ -93,6 +93,10 @@ int codeplug_mode_settings(uint8_t kind, uint8_t *buf, uint16_t cap);
++ // cap octets; addr needs CODEPLUG_REC_HDR octets more: the value is read whole); the address's stored length, -1 when
++ // the reference doesn't resolve
++ int codeplug_target(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, uint8_t *addr, uint16_t cap);
+++// Every target of kind, walked in the order the area stores them: for each, its slot (key - CODEPLUG_KEY_TARGET), header
+++// and address (at most 32 octets) to fn. How many there were, at most max (0: no limit); fn may be NULL to count
+++typedef void (*codeplug_target_fn)(uint16_t slot, const codeplug_rec_head_t *h, const uint8_t *addr, int len, void *ctx);
+++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx);
++ // List ref of kind: its header in *h and up to max of its references into refs; how many it holds, -1 when it doesn't
++ // resolve. Each reference resolves (or not) on its own: a list outlives a target deleted from under it
++ int codeplug_target_list(codeplug_ref_t ref, uint8_t kind, codeplug_rec_head_t *h, codeplug_ref_t *refs, uint16_t max);
++diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
++index 2a1fe32..615a7fb 100644
++--- a/core/ui/ui_menus.c
+++++ b/core/ui/ui_menus.c
++@@ -29,6 +29,10 @@
++ #if CONFIG_P25
++ #include "p25/p25_codeplug.h"
++ #endif
+++#if CONFIG_YSF
+++#include "codeplug/codeplug_kv.h"
+++#include "codeplug/codeplug_records.h"
+++#endif
++ #include "dmr/dmrDataService.h"
++ #include "config.h"
++ #if CONFIG_DSTAR
++@@ -11099,22 +11103,100 @@ static const ui_scr_def_t cpf_screen = {
++ };
++ 
++ #if CONFIG_YSF
++-enum { WX_FIND, WX_LINK, WX_UNLINK, WX_STATUS, WX_NODE, WX_ROOM, WX_ROWS };
+++// Rows: Find node, Connect by ID, the saved rooms and nodes (the codeplug's YSF call targets, docs/spec/channel-modes.md
+++// 5.2: address = ID u32 LE, then DG-ID; flags bit 4 a node), Disconnect, then the status rows
+++enum { WX_FIND, WX_LINK, WX_UNLINK, WX_STATUS, WX_NODE, WX_ROOM, WX_ROWS, WX_SAVED = 0xFF };
+++enum { WX_SAVED_MAX = 32, WX_SAVED_FIRST = WX_UNLINK };
+++#define WX_TARGET_NODE	0x10u
++ 
++ static uint32_t wx_id;
++ static uint8_t wx_digits;
++ static bool wx_edit;
+++static uint16_t wx_slot[WX_SAVED_MAX];	// saved targets by slot, in slot order (the editor's list order)
+++static uint8_t wx_saved, wx_serial;
+++static bool wx_loaded;
+++
+++static void wx_add_saved(uint16_t slot, const codeplug_rec_head_t *h, const uint8_t *addr, int len, void *ctx)
+++{
+++	(void)h;
+++	(void)ctx;
+++	if (len < 4 || wx_saved >= WX_SAVED_MAX) {
+++		return;
+++	}
+++	uint32_t id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
+++	if (id == 0u || id > YSF_WX_ID_MAX) {
+++		return;		// no ID to connect to: the editor's list keeps it, the menu can't use it
+++	}
+++	uint8_t i = wx_saved++;
+++	while (i > 0u && wx_slot[i - 1u] > slot) {
+++		wx_slot[i] = wx_slot[i - 1u];
+++		i--;
+++	}
+++	wx_slot[i] = slot;
+++}
+++
+++// Read again when the codeplug changed since (a CPS write while the menu is open)
+++static void wx_load(void)
+++{
+++	uint8_t serial = codeplug_kv_serial();
+++	if (wx_loaded && serial == wx_serial) {
+++		return;
+++	}
+++	wx_saved = 0;
+++	codeplug_targets_each(CODEPLUG_KIND_YSF, 0, wx_add_saved, NULL);
+++	wx_serial = serial;
+++	wx_loaded = true;
+++}
+++
+++// Saved target n: its name, ID and whether it's a node; false when it's gone
+++static bool wx_saved_get(uint8_t n, char name[CODEPLUG_NAME_LEN + 1], uint32_t *id, bool *node)
+++{
+++	uint8_t v[CODEPLUG_REC_HDR + 4u];
+++	if (n >= wx_saved || codeplug_kv_get((uint16_t)(CODEPLUG_KEY_TARGET + wx_slot[n]), v, sizeof v) < (int)sizeof v ||
+++	    v[0] != CODEPLUG_KIND_YSF) {
+++		return false;
+++	}
+++	unsigned i = 0;
+++	while (i < CODEPLUG_NAME_LEN && v[2 + i] != 0u && v[2 + i] != 0xFFu) {
+++		name[i] = (char)v[2 + i];
+++		i++;
+++	}
+++	name[i] = '\0';
+++	const uint8_t *a = &v[CODEPLUG_REC_HDR];
+++	*id = (uint32_t)a[0] | (uint32_t)a[1] << 8 | (uint32_t)a[2] << 16 | (uint32_t)a[3] << 24;
+++	*node = (v[1] & WX_TARGET_NODE) != 0u;
+++	return true;
+++}
+++
+++// The row's meaning: a WX_* row, or WX_SAVED with the saved target's number in *n
+++static uint8_t wx_row(uint16_t i, uint8_t *n)
+++{
+++	if (i < WX_SAVED_FIRST) {
+++		return (uint8_t)i;
+++	}
+++	if (i < WX_SAVED_FIRST + wx_saved) {
+++		*n = (uint8_t)(i - WX_SAVED_FIRST);
+++		return WX_SAVED;
+++	}
+++	return (uint8_t)(i - wx_saved);
+++}
++ 
++ static void wx_enter(void)
++ {
++ 	wx_edit = false;
++ 	wx_digits = 0;
++ 	wx_id = 0;
+++	wx_loaded = false;
+++	wx_load();
++ }
++ 
++-static uint16_t wx_count(void) { return WX_ROWS; }
+++static uint16_t wx_count(void)
+++{
+++	wx_load();
+++	return (uint16_t)(WX_ROWS + wx_saved);
+++}
++ 
++-static void wx_item(uint16_t i, ui_item_t *it)
+++static void wx_item(uint16_t row, ui_item_t *it)
++ {
++ 	static const tr_id_t labels[] = {
++ 		TRN(YSF_WX_FIND, "Find node"), TRN(YSF_WX_CONNECT, "Connect by ID"),
++@@ -11132,9 +11214,30 @@ static void wx_item(uint16_t i, ui_item_t *it)
++ 		[RADIO_WX_REFUSED] = TRN(YSF_WX_REFUSED, "TX refused"),
++ 	};
++ 	uint8_t state = ui_view()->ysf.wx_state;
++-	str_copy(it->label, sizeof(it->label), tr(labels[i]));
+++	uint8_t n = 0;
+++	uint8_t i = wx_row(row, &n);
++ 	sbuf_t b;
++ 	sb_init(&b, it->value, sizeof(it->value));
+++	if (i == WX_SAVED) {
+++		char name[CODEPLUG_NAME_LEN + 1];
+++		uint32_t id = 0;
+++		bool node = false;
+++		if (!wx_saved_get(n, name, &id, &node)) {
+++			it->flags |= UI_ITEM_DIM;
+++			return;
+++		}
+++		str_copy(it->label, sizeof(it->label), name[0] ? name : "-");
+++		radio_ysf_wx_view_t info;
+++		ui_svc_ysf_wx_info(&info);
+++		if (state == RADIO_WX_LINKED && info.room == id)
+++			sb_str(&b, tr(statuses[RADIO_WX_LINKED]));
+++		else
+++			sb_u32(&b, id, 5);
+++		if (state == RADIO_WX_WAITING)
+++			it->flags |= UI_ITEM_DIM;
+++		return;
+++	}
+++	str_copy(it->label, sizeof(it->label), tr(labels[i]));
++ 	if (i == WX_LINK && (wx_edit || wx_digits)) {
++ 		if (wx_digits)
++ 			sb_u32(&b, wx_id, wx_digits);
++@@ -11158,14 +11261,28 @@ static void wx_item(uint16_t i, ui_item_t *it)
++ 		it->flags |= UI_ITEM_EDIT;
++ }
++ 
++-static void wx_select(uint16_t i, bool hold)
+++static void wx_select(uint16_t row, bool hold)
++ {
++-	if (hold || i >= WX_STATUS || ui_view()->ysf.wx_state == RADIO_WX_WAITING)
+++	uint8_t n = 0;
+++	uint8_t i = wx_row(row, &n);
+++	if (hold || (i != WX_SAVED && i >= WX_STATUS) || ui_view()->ysf.wx_state == RADIO_WX_WAITING)
+++		return;
+++	uint32_t room = 0;
+++	if (i == WX_SAVED) {
+++		char name[CODEPLUG_NAME_LEN + 1];
+++		bool node = false;
+++		if (!wx_saved_get(n, name, &room, &node) || room == 0u || room > YSF_WX_ID_MAX)
+++			return;
+++		wx_edit = false;
+++		if (!ui_svc_ysf_wx(YSF_WX_LINK, room, ui_view()->ch.rx_hz))
+++			ui_toast(TR(YSF_WX_REFUSED, "TX refused"));
++ 		return;
+++	}
++ 	if (i == WX_LINK) {
++ 		if (!wx_edit) {
++-			wx_enter();
++ 			wx_edit = true;
+++			wx_digits = 0;
+++			wx_id = 0;
++ 			return;
++ 		}
++ 		if (wx_digits != 5) {
++@@ -11173,9 +11290,10 @@ static void wx_select(uint16_t i, bool hold)
++ 			return;
++ 		}
++ 		wx_edit = false;
+++		room = wx_id;
++ 	}
++ 	uint8_t command = i == WX_FIND ? YSF_WX_DX : i == WX_LINK ? YSF_WX_LINK : YSF_WX_UNLINK;
++-	if (!ui_svc_ysf_wx(command, i == WX_LINK ? wx_id : 0, ui_view()->ch.rx_hz))
+++	if (!ui_svc_ysf_wx(command, room, ui_view()->ch.rx_hz))
++ 		ui_toast(TR(YSF_WX_REFUSED, "TX refused"));
++ }
++ 
++diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
++index 2f00b8e..c1c1a71 100644
++--- a/tests/host/sim/ui_sim.c
+++++ b/tests/host/sim/ui_sim.c
++@@ -95,6 +95,8 @@
++ #include "aprs/aprs_fmt.h"
++ #endif
++ #include "codeplug/codeplug_tag.h"
+++#include "codeplug/codeplug_kv.h"
+++#include "codeplug/codeplug_records.h"
++ #include "radio/radio_bcast.h"
++ #include "input/keyassign.h"
++ #if CONFIG_P25
++@@ -1239,8 +1241,63 @@ void storage_unlock(void) { }
++ // The simulator has no user splash flash; the renderer must use its normal fallback.
++ const hal_flash_map_t *storage_map(void) { return NULL; }
++ uint32_t storage_crc32(uint32_t crc, const void *buf, uint32_t len) { return (uint32_t)crc32(crc, buf, len); }
+++#endif
+++
+++#if CONFIG_SPLASH_IMAGE || CONFIG_YSF
+++// A few keys of the codeplug settings area in memory, for the screens that read it (WIRES-X saved rooms); empty after
+++// sim_reset
+++static struct { uint16_t key; uint8_t len; uint8_t v[48]; } sim_kv[16];
+++static uint8_t sim_kv_n, sim_kv_ser;
+++static void sim_kv_clear(void) { sim_kv_n = 0; sim_kv_ser++; }
++ int codeplug_kv_get(uint16_t key, void *buf, uint16_t max)
++-{ (void)key; (void)buf; (void)max; return -1; }
+++{
+++	for (uint8_t i = 0; i < sim_kv_n; i++) {
+++		if (sim_kv[i].key == key) {
+++			memcpy(buf, sim_kv[i].v, sim_kv[i].len < max ? sim_kv[i].len : max);
+++			return sim_kv[i].len;
+++		}
+++	}
+++	return -1;
+++}
+++bool codeplug_kv_set(uint16_t key, const void *value, uint16_t len)
+++{
+++	uint8_t i = 0;
+++	while (i < sim_kv_n && sim_kv[i].key != key)
+++		i++;
+++	if (len > sizeof sim_kv[0].v || (i == sim_kv_n && sim_kv_n == sizeof sim_kv / sizeof sim_kv[0]))
+++		return false;
+++	if (i == sim_kv_n)
+++		sim_kv_n++;
+++	sim_kv[i].key = key;
+++	sim_kv[i].len = (uint8_t)len;
+++	memcpy(sim_kv[i].v, value, len);
+++	sim_kv_ser++;
+++	return true;
+++}
+++uint8_t codeplug_kv_serial(void) { return sim_kv_ser; }
+++#else
+++static void sim_kv_clear(void) { }
+++#endif
+++#if CONFIG_YSF
+++int codeplug_targets_each(uint8_t kind, uint16_t max, codeplug_target_fn fn, void *ctx)
+++{
+++	int n = 0;
+++	for (uint8_t i = 0; i < sim_kv_n && (max == 0u || n < (int)max); i++) {
+++		const uint8_t *v = sim_kv[i].v;
+++		if (sim_kv[i].key < CODEPLUG_KEY_TARGET || sim_kv[i].key >= CODEPLUG_KEY_TARGET + 0x800u ||
+++		    sim_kv[i].len < CODEPLUG_REC_HDR || v[0] != kind)
+++			continue;
+++		if (fn) {
+++			codeplug_rec_head_t h = { v[0], v[1], { 0 } };
+++			for (unsigned c = 0; c < CODEPLUG_NAME_LEN && v[2 + c] != 0u && v[2 + c] != 0xFFu; c++)
+++				h.name[c] = (char)v[2 + c];
+++			fn((uint16_t)(sim_kv[i].key - CODEPLUG_KEY_TARGET), &h, &v[CODEPLUG_REC_HDR],
+++			   sim_kv[i].len - (int)CODEPLUG_REC_HDR, ctx);
+++		}
+++		n++;
+++	}
+++	return n;
+++}
++ #endif
++ 
++ 
++@@ -3074,6 +3131,7 @@ static void advance(uint32_t ms)
++ 
++ void sim_reset(const sim_geom_t *g, sim_map_t map)
++ {
+++	sim_kv_clear();
++ 	emergency_on = false;
++ 	sim_foreign = sim_held = false;
++ 	disp.width = g->w;
++diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
++index c65e38f..c61827e 100644
++--- a/tests/host/uiFlowTest.c
+++++ b/tests/host/uiFlowTest.c
++@@ -3305,6 +3305,65 @@ static void bubble_checks(void)
++ }
++ #endif
++ 
+++// WIRES-X saved rooms: the codeplug's YSF call targets listed after Connect by ID in slot order, a target with no ID
+++// or of another kind left out, and choosing one starts the connection
+++#if CONFIG_YSF
+++#include "codeplug/codeplug_kv.h"
+++#include "codeplug/codeplug_records.h"
+++static void wx_target(uint16_t slot, uint8_t kind, uint8_t flags, const char *name, uint32_t id)
+++{
+++	uint8_t v[CODEPLUG_REC_HDR + 5u];
+++	memset(v, 0xFF, sizeof v);
+++	v[0] = kind;
+++	v[1] = flags;
+++	memcpy(&v[2], name, strlen(name));
+++	for (unsigned i = 0; i < 4u; i++)
+++		v[CODEPLUG_REC_HDR + i] = (uint8_t)(id >> (8u * i));
+++	codeplug_kv_set((uint16_t)(CODEPLUG_KEY_TARGET + slot), v, sizeof v);
+++}
+++#endif
+++
+++static void wiresx_saved_checks(void)
+++{
+++#if CONFIG_YSF
+++	char err[256] = "";
+++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
+++	wx_target(3, CODEPLUG_KIND_YSF, 0x01, "CQ-UK", 28250);
+++	wx_target(0, CODEPLUG_KIND_YSF, 0x01, "AmericaLink", 21080);
+++	wx_target(1, CODEPLUG_KIND_YSF, 0x11, "Home node", 12345);
+++	wx_target(2, CODEPLUG_KIND_YSF, 0x01, "No ID", 0);
+++	wx_target(4, CODEPLUG_KIND_YSF + 1u, 0x01, "Other kind", 11111);
+++	wx_target(6, CODEPLUG_KIND_YSF, 0x01, "Test room", 14);	// the simulated node answers room 14 only
+++	static const char *const paths[][2] = {
+++		{ "rooms listed in order", "vfokey quick 4 4 back wait:4000 quick 9 expect:screen=wiresx down expect:focus=Connect "
+++		  "down expect:focus=AmericaLink down expect:focus=Home_node down expect:focus=CQ-UK down expect:focus=Test_room down expect:focus=Disconnect "
+++		  "expect:hides=No_ID expect:hides=Other_kind back back" },
+++		{ "a room shows its ID", "quick 9 expect:shows=21080 expect:shows=28250 back back" },
+++		{ "a room's own ID is sent (21080: the simulated node refuses it)", "quick 9 down down expect:focus=AmericaLink ok expect:shows=TX_refused back back" },
+++		{ "choosing a room connects", "quick 9 down down down down down expect:focus=Test_room ok expect:shows=Waiting_for_node back back" },
+++		{ "Connect by ID still takes digits", "wait:7000 quick 9 down ok 0 0 0 1 4 ok expect:shows=00014 expect:shows=Waiting_for_node back back" },
+++		{ "Disconnect still works below the rooms", "wait:7000 quick 9 expect:focus=Find down down down down down down expect:focus=Disconnect ok expect:screen=wiresx back back" },
+++	};
+++	for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+++		if (!sim_run(paths[i][1], err, sizeof err)) {
+++			printf("FAIL WIRES-X saved rooms: %s: %s\n", paths[i][0], err);
+++			fails++;
+++		} else {
+++			printf("# PASS WIRES-X saved rooms: %s\n", paths[i][0]);
+++		}
+++	}
+++	// A codeplug written while the menu is open: the list follows it
+++	wx_target(5, CODEPLUG_KIND_YSF, 0x01, "Added later", 40595);
+++	if (!sim_run("quick 9 down down down down down expect:focus=Added_later down expect:focus=Test_room back back", err, sizeof err)) {
+++		printf("FAIL WIRES-X saved rooms: a new room appears: %s\n", err);
+++		fails++;
+++	} else {
+++		printf("# PASS WIRES-X saved rooms: a new room appears\n");
+++	}
+++#endif
+++}
+++
+++
++ int main(int argc, char **argv)
++ {
++     (void)argc; (void)argv;
++@@ -3333,6 +3392,7 @@ int main(int argc, char **argv)
++ 	black_orange_checks();
++ #endif
++ 	scan_and_dv_checks();
+++	wiresx_saved_checks();
++ #if CONFIG_DSTAR
++ 	dstar_received_checks();
++ #endif
++diff --git a/tests/host/ysfCodeplugTest.c b/tests/host/ysfCodeplugTest.c
++index f3e8bef..1584b37 100644
++--- a/tests/host/ysfCodeplugTest.c
+++++ b/tests/host/ysfCodeplugTest.c
++@@ -301,11 +301,81 @@ static void test_conv_save(void)
++ 	}
++ }
++ 
+++// A WIRES-X room or node saved as a YSF call target (docs/spec/channel-modes.md 5.2): kind, flags, name, then the ID
+++// (u32 LE) and DG-ID, as the editor writes it
+++static void put_target(uint16_t slot, uint8_t kind, uint8_t flags, const char *name, uint32_t id)
+++{
+++	uint8_t v[CODEPLUG_REC_HDR + 5u];
+++	memset(v, 0xFF, sizeof v);
+++	v[0] = kind;
+++	v[1] = flags;
+++	memcpy(&v[2], name, strlen(name));
+++	v[18] = (uint8_t)id;
+++	v[19] = (uint8_t)(id >> 8);
+++	v[20] = (uint8_t)(id >> 16);
+++	v[21] = (uint8_t)(id >> 24);
+++	CHECK(codeplug_kv_set((uint16_t)(CODEPLUG_KEY_TARGET + slot), v, sizeof v));
+++}
+++
+++static struct { uint16_t slot; char name[CODEPLUG_NAME_LEN + 1]; uint32_t id; uint8_t flags; } seen[8];
+++static int seen_n;
+++
+++static void see(uint16_t slot, const codeplug_rec_head_t *hd, const uint8_t *addr, int len, void *ctx)
+++{
+++	(void)ctx;
+++	if (seen_n >= 8 || len < 4)
+++		return;
+++	seen[seen_n].slot = slot;
+++	strcpy(seen[seen_n].name, hd->name);
+++	seen[seen_n].id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
+++	seen[seen_n].flags = hd->flags;
+++	seen_n++;
+++}
+++
+++// Every YSF target, whatever its slot, and nothing of another kind
+++static void test_targets_each(void)
+++{
+++	fresh();
+++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 0);
+++	put_target(5, CODEPLUG_KIND_YSF, 0x01, "CQ-UK", 28250);
+++	put_target(0, CODEPLUG_KIND_YSF, 0x01, "AmericaLink", 21080);
+++	put_target(1, CODEPLUG_KIND_YSF, 0x11, "Home node", 12345);
+++	put_target(2, CODEPLUG_KIND_P25, 0x01, "Not YSF", 1);
+++	put_target(0x7FF, CODEPLUG_KIND_YSF, 0x01, "Last slot", 99999);
+++	seen_n = 0;
+++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 0, see, NULL) == 4 && seen_n == 4);
+++	int found = 0;
+++	for (int i = 0; i < seen_n; i++) {
+++		if (seen[i].slot == 0 && strcmp(seen[i].name, "AmericaLink") == 0 && seen[i].id == 21080)
+++			found |= 1;
+++		if (seen[i].slot == 1 && strcmp(seen[i].name, "Home node") == 0 && seen[i].id == 12345 &&
+++		    (seen[i].flags & 0x10))
+++			found |= 2;
+++		if (seen[i].slot == 5 && strcmp(seen[i].name, "CQ-UK") == 0 && seen[i].id == 28250)
+++			found |= 4;
+++		if (seen[i].slot == 0x7FF && seen[i].id == 99999)
+++			found |= 8;
+++	}
+++	CHECK(found == 15);
+++	// max stops the walk; a rewritten target reads its new value
+++	CHECK(codeplug_targets_each(CODEPLUG_KIND_YSF, 2, NULL, NULL) == 2);
+++	put_target(0, CODEPLUG_KIND_YSF, 0x01, "America Link", 21081);
+++	seen_n = 0;
+++	codeplug_targets_each(CODEPLUG_KIND_YSF, 0, see, NULL);
+++	found = 0;
+++	for (int i = 0; i < seen_n; i++)
+++		if (seen[i].slot == 0)
+++			found += strcmp(seen[i].name, "America Link") == 0 && seen[i].id == 21081 ? 1 : 100;
+++	CHECK(found == 1);
+++	CHECK(codeplug_kv_remove(CODEPLUG_KEY_TARGET + 5u) && codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 3);
+++}
+++
++ int main(void)
++ {
++ 	test_vectors();
++ 	test_conv_load();
++ 	test_conv_save();
+++	test_targets_each();
++ 	sim_flash_free();
++ 	if (failures) {
++ 		printf("ysfCodeplugTest: %d failure(s)\n", failures);
+diff --git a/tools/build_current.py b/tools/build_current.py
+index 18b78e6..1c1188e 100644
+--- a/tools/build_current.py
++++ b/tools/build_current.py
+@@ -470,6 +470,8 @@ def main():
+ 	ap.add_argument('--cross', default=os.environ.get('CROSS', str(ROOT / 'toolchain/bin/csky-elf-')))
+ 	ap.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 8))
+ 	ap.add_argument('--variant', choices=RELEASE_VARIANTS, default='full', help='firmware preset')
++	ap.add_argument('--english-only', action='store_true',
++	                help='leave the UI translations out (about 89 KB of flash back)')
+ 	ap.add_argument('--without', action='append', choices=OPTIONAL_MODULES, default=[], metavar='MODULE',
+ 	                help='omit a module (repeatable): ' + ', '.join(OPTIONAL_MODULES))
+ 	ap.add_argument('--with', dest='with_modules', action='append', choices=EXPERIMENTAL_MODULES, default=[],
+@@ -558,6 +560,14 @@ def main():
+ 	run('git', 'apply', '--binary', PATCH_DIR / 'ui-bubble-channels.patch', cwd=tree)
+ 	# WIRES-X acquisition and reply handling on YSF channels and the VFO
+ 	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-wiresx-reply.patch', cwd=tree)
++	# WIRES-X: the codeplug's saved YSF call targets (rooms and nodes) listed in Quick menu > WX, OK connects
++	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-wiresx-saved-rooms.patch', cwd=tree)
++	# YSF channels that name a saved room: the first PTT links the node to it, then PTT talks; the node's answer on Home
++	run('git', 'apply', '--binary', PATCH_DIR / 'ysf-room-channels.patch', cwd=tree)
++	# Settings over USB: every Settings row listed with its choices and set through the UI task (DL_CMD_SETTINGS)
++	run('git', 'apply', '--binary', PATCH_DIR / 'usb-settings.patch', cwd=tree)
++	# Settings > Display > Modern status bar: phone-style battery and signal, state capsule, over any visual style
++	run('git', 'apply', '--binary', PATCH_DIR / 'modern-status-bar.patch', cwd=tree)
+ 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
+ 	# The version is this repository's commit, the time its commit time: the patched tree is never committed
+ 	version = out('git', 'rev-parse', '--short=8', 'HEAD', cwd=ROOT)
+@@ -577,10 +587,12 @@ def main():
+ 		variant_suffix = '' if args.variant == 'full' else '-' + args.variant
+ 		bench_options = (f'BUILD=build/dm32{variant_suffix}-bench-1p25m',)
+ 		version += '-bench-1p25m'
+-	custom = (args.without or args.with_modules or not args.dstar or args.no_m17 or args.no_mdc1200 or bench_options
++	custom = (args.without or args.with_modules or args.english_only or not args.dstar or args.no_m17 or args.no_mdc1200 or bench_options
+ 	          or args.p25_phase2 or args.dstar_tx_gmsk)
+ 	preset = 'custom' if custom else args.variant
+ 	options = {name: 'n' for key, name in OPTIONAL_MODULES.items() if key in disabled}
++	if args.english_only:
++		options['LANG_ES'] = 'n'
+ 	options['M17'] = 'n' if 'm17' in disabled else 'y'
+ 	options['MDC1200'] = 'n' if 'mdc1200' in disabled else 'y'
+ 	options['DSTAR'] = 'y' if dstar else 'n'

@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DM32Eternal: firmware and programming app for the Baofeng DM-32UV</title>
+<meta name="description" content="DM32Eternal: WIRES-X saved rooms, YSF room channels, every radio setting over USB, and a friendly programming app for the Baofeng DM-32UV.">
+<meta property="og:title" content="DM32Eternal">
+<meta property="og:description" content="Firmware features and a friendly programming app for the Baofeng DM-32UV.">
+<meta property="og:image" content="https://mightyfall08.github.io/DM32Eternal/img/studio-rooms.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111418'/%3E%3Crect x='10' y='7' width='12' height='19' rx='3' fill='none' stroke='%235aa2ff' stroke-width='2.4'/%3E%3Cpath d='M13 4v4' stroke='%235aa2ff' stroke-width='2.4' stroke-linecap='round'/%3E%3Cpath d='M13 13h6M13 17h6' stroke='%235aa2ff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root {
+	--bg: #0b0d10; --bg2: #111418; --card: #151920; --line: #232833; --fg: #e8eaed; --dim: #9aa3ae; --faint: #6b7480;
+	--accent: #5aa2ff; --accent2: #3d7fe0; --ok: #3ccf7a; --warn: #f0b44c;
+	--radius: 14px; --max: 1080px;
+	--sans: -apple-system, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+	--mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, kbd { font-family: var(--mono); font-size: .88em; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: .1em .4em; }
+kbd { border-bottom-width: 2px; }
+.wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+/* nav */
+nav { position: sticky; top: 0; z-index: 10; background: rgba(11, 13, 16, .82); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--fg); letter-spacing: -.01em; }
+.brand:hover { text-decoration: none; }
+.brand svg { width: 26px; height: 26px; }
+nav .links { display: flex; gap: 20px; margin-left: auto; font-size: 14.5px; }
+nav .links a { color: var(--dim); }
+nav .links a:hover { color: var(--fg); text-decoration: none; }
+@media (max-width: 760px) { nav .links a.opt { display: none; } }
+
+/* hero */
+.hero { padding: 88px 0 56px; text-align: center; background: radial-gradient(900px 380px at 50% -40px, rgba(90, 162, 255, .16), transparent 70%); }
+.tag { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; background: var(--bg2); }
+.tag b { color: var(--ok); font-weight: 600; }
+h1 { font-size: clamp(38px, 6vw, 60px); line-height: 1.05; letter-spacing: -.03em; margin: 20px 0 14px; }
+.lead { font-size: 19px; color: var(--dim); max-width: 640px; margin: 0 auto 32px; }
+.buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 20px; border-radius: 11px; font-weight: 600; font-size: 15px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+.btn:hover { text-decoration: none; border-color: #34404f; }
+.btn.primary { background: var(--accent2); border-color: var(--accent2); color: #fff; }
+.btn.primary:hover { background: #4a8cf0; }
+.btn small { font-weight: 450; opacity: .75; }
+.btn svg { width: 18px; height: 18px; }
+.fine { color: var(--faint); font-size: 13.5px; margin-top: 16px; }
+.shot { margin: 56px auto 0; max-width: 980px; border-radius: 16px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, .55); }
+.shot img { display: block; width: 100%; height: auto; }
+
+/* sections */
+section { padding: 72px 0; border-top: 1px solid var(--line); }
+h2 { font-size: 30px; letter-spacing: -.02em; margin: 0 0 8px; }
+h3 { font-size: 18px; margin: 0 0 6px; letter-spacing: -.01em; }
+.sub { color: var(--dim); margin: 0 0 36px; max-width: 700px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+.card p { margin: 0; color: var(--dim); font-size: 15px; }
+.card .ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 14px; background: rgba(90, 162, 255, .12); color: var(--accent); }
+.card .ic svg { width: 20px; height: 20px; }
+.split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 40px; align-items: start; }
+@media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+.split img { width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); display: block; }
+
+/* steps */
+ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 0; display: grid; gap: 14px; }
+ol.steps > li { counter-increment: s; position: relative; padding: 18px 20px 18px 64px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+ol.steps > li::before { content: counter(s); position: absolute; left: 20px; top: 17px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent2); color: #fff; font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+ol.steps > li p { margin: 4px 0 0; color: var(--dim); }
+ol.steps ul { margin: 8px 0 0; padding-left: 18px; color: var(--dim); }
+.note { border-left: 3px solid var(--warn); background: rgba(240, 180, 76, .07); padding: 14px 18px; border-radius: 0 10px 10px 0; color: var(--dim); margin: 24px 0 0; }
+.note b { color: var(--fg); }
+.tip { border-left-color: var(--accent); background: rgba(90, 162, 255, .07); }
+
+/* changelog */
+.log { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px 28px; }
+.log + .log { margin-top: 16px; }
+.log header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.log header h3 { font-size: 22px; margin: 0; }
+.pill { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; background: rgba(60, 207, 122, .14); color: var(--ok); }
+.log .date { color: var(--faint); font-size: 14px; }
+.log h4 { margin: 18px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); }
+.log ul { margin: 0; padding-left: 20px; }
+.log li { margin: 4px 0; color: var(--dim); }
+.log li b { color: var(--fg); font-weight: 600; }
+
+/* faq */
+details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0 20px; }
+details + details { margin-top: 10px; }
+summary { cursor: pointer; padding: 16px 0; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--faint); font-weight: 400; font-size: 20px; line-height: 1; }
+details[open] summary::after { content: "–"; }
+details > div { padding: 0 0 18px; color: var(--dim); }
+details > div p { margin: 0 0 10px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+th { color: var(--faint); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+td { color: var(--dim); }
+td:first-child { color: var(--fg); }
+
+footer { border-top: 1px solid var(--line); padding: 36px 0 56px; color: var(--faint); font-size: 14px; }
+footer .wrap { display: flex; gap: 24px; flex-wrap: wrap; justify-content: space-between; }
+footer p { margin: 0; max-width: 620px; }
+</style>
+</head>
+<body>
+
+<nav>
+	<div class="wrap">
+		<a class="brand" href="#top">
+			<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#151920"/><rect x="10" y="7" width="12" height="19" rx="3" fill="none" stroke="#5aa2ff" stroke-width="2.4"/><path d="M13 4v4" stroke="#5aa2ff" stroke-width="2.4" stroke-linecap="round"/><path d="M13 13h6M13 17h6" stroke="#5aa2ff" stroke-width="2" stroke-linecap="round"/></svg>
+			DM32Eternal
+		</a>
+		<div class="links">
+			<a href="#features" class="opt">Features</a>
+			<a href="#install">Install</a>
+			<a href="#ysf" class="opt">YSF &amp; WIRES-X</a>
+			<a href="#changelog">Changelog</a>
+			<a href="#faq" class="opt">FAQ</a>
+			<a href="https://github.com/mightyfall08/DM32Eternal">GitHub</a>
+		</div>
+	</div>
+</nav>
+
+<header class="hero" id="top">
+	<div class="wrap">
+		<span class="tag"><b>v1.0.0</b> First release · December 13, 2026</span>
+		<h1>Your DM-32UV, finished.</h1>
+		<p class="lead">WIRES-X rooms on the radio, YSF channels that connect themselves, every setting reachable from your PC, and a programming app that's actually pleasant to use.</p>
+		<div class="buttons">
+			<a class="btn primary" href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-Studio.html" download>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+				Studio <small>app · .html</small>
+			</a>
+			<a class="btn" href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-firmware.bin" download>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 7h4M10 11h4"/></svg>
+				Firmware <small>.bin</small>
+			</a>
+		</div>
+		<p class="fine">Desktop Chrome or Edge · No install · <a href="https://github.com/mightyfall08/DM32Eternal/releases">All versions</a></p>
+		<div class="shot"><img src="img/studio-channels.jpg" alt="DM32Eternal Studio showing the channel list" width="1360" height="820"></div>
+	</div>
+</header>
+
+<section id="features">
+	<div class="wrap">
+		<h2>What you get</h2>
+		<p class="sub">DM32Eternal builds on the <a href="https://github.com/donttellmeimcute/DM32-nxdn-p25">DM32-nxdn-p25</a> firmware, which is based on RadioFoundry. You keep everything that firmware does, and get these on top.</p>
+		<div class="grid">
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
+				<h3>WIRES-X rooms on the radio</h3>
+				<p>Save your favorite rooms and nodes once. They appear in the radio's WIRES-X menu, ready to connect with one press.</p>
+			</div>
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v6M8 6l4 4 4-4"/><rect x="5" y="12" width="14" height="9" rx="2"/></svg></div>
+				<h3>YSF channels that connect themselves</h3>
+				<p>Link a YSF channel to a room. Its first PTT tells your hotspot to connect, then you just talk, like a DMR talkgroup.</p>
+			</div>
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></div>
+				<h3>Every setting, live over USB</h3>
+				<p>Status LEDs, side keys, colors, tones, mic, VOX and more, straight from the radio's own menu. Changes apply instantly with no Write needed.</p>
+			</div>
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 9v11"/></svg></div>
+				<h3>Import from anywhere</h3>
+				<p>CHIRP and RepeaterBook files, talkgroup lists, spreadsheets and qdmr. Repeater lists land in their own zone. Every import can be undone.</p>
+			</div>
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7h10v10M6 17 18 5"/></svg></div>
+				<h3>Fast editing</h3>
+				<p>Drag and drop several channels at once, make channels from contacts, copy settings between channels, and undo anything.</p>
+			</div>
+			<div class="card">
+				<div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><circle cx="7" cy="6.5" r=".6"/></svg></div>
+				<h3>Your own startup screen</h3>
+				<p>Pick a clean design with your callsign, or use your own picture. An optional modern status bar is there too.</p>
+			</div>
+		</div>
+	</div>
+</section>
+
+<section id="install">
+	<div class="wrap">
+		<h2>Install</h2>
+		<p class="sub">You need the radio's USB programming cable and a desktop computer with Chrome or Edge. It takes about ten minutes.</p>
+		<ol class="steps">
+			<li>
+				<h3>Download both files</h3>
+				<p><a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-firmware.bin">DM32Eternal-firmware.bin</a> and <a href="https://github.com/mightyfall08/DM32Eternal/releases/latest/download/DM32Eternal-Studio.html">DM32Eternal-Studio.html</a>, from the latest release.</p>
+			</li>
+			<li>
+				<h3>Open the web flasher</h3>
+				<p>Go to the <a href="https://donttellmeimcute.github.io/dm32-web-cps-flasher/">DM32 web flasher</a> in Chrome or Edge, and choose <b>Use my own firmware build</b>. Select <code>DM32Eternal-firmware.bin</code>.</p>
+			</li>
+			<li>
+				<h3>Put the radio in update mode</h3>
+				<p>Turn the radio off. Hold <kbd>PTT</kbd> + <kbd>SK1</kbd> while you turn it on, until the LED is green. Connect the cable and pick its port in the flasher.</p>
+			</li>
+			<li>
+				<h3>Flash</h3>
+				<p>The flasher first saves a backup of your radio; keep it somewhere safe. It then installs the firmware along with the voice codec from your own radio. Don't unplug anything until it says it's done.</p>
+			</li>
+			<li>
+				<h3>Program with Studio</h3>
+				<p>Open <code>DM32Eternal-Studio.html</code> in Chrome or Edge. It runs from the file, with no install and no internet needed. Then:</p>
+				<ul>
+					<li>Turn the radio on normally, connect the cable and click <b>Read</b>.</li>
+					<li>Edit your channels, zones, contacts and rooms. Studio keeps a draft as you go.</li>
+					<li>Click <b>Write</b>. You'll see the list of changes first.</li>
+				</ul>
+			</li>
+		</ol>
+		<div class="note tip"><b>No radio handy?</b> Open Studio and click <b>Try the demo radio</b> to explore everything with a simulated DM-32UV.</div>
+		<div class="note"><b>Close other programs first.</b> Only one program can use the cable at a time, so close the flasher, CHIRP or other CPS before Studio connects.</div>
+	</div>
+</section>
+
+<section id="studio">
+	<div class="wrap">
+		<h2>Using Studio</h2>
+		<p class="sub">Studio has two kinds of changes. Most edits wait for <b>Write</b>; the radio's menu settings apply live.</p>
+		<div class="split">
+			<div>
+				<h3>Saved when you click Write</h3>
+				<p style="color:var(--dim)">Channels, zones, contacts, YSF rooms, the startup screen, and the codeplug settings (radio name, DMR ID, boot lines). Review the change list, then Write.</p>
+				<h3 style="margin-top:22px">Saved the moment you change it</h3>
+				<p style="color:var(--dim)">Everything in <b>Radio settings → On the radio</b>. These are the rows of the radio's own Settings menu, and each change is applied by the radio itself, exactly like pressing OK. A check mark confirms it took.</p>
+				<h3 style="margin-top:22px">Import &amp; export</h3>
+				<p style="color:var(--dim)">In <b>Files &amp; backup</b>. Choose <b>Add to what's there</b> for a repeater or talkgroup list. Choose <b>Make each table match its file</b> for a spreadsheet you exported and edited. For RepeaterBook, use its <i>CHIRP</i> export.</p>
+			</div>
+			<img src="img/studio-settings.jpg" alt="Live radio settings in Studio" width="1360" height="820">
+		</div>
+	</div>
+</section>
+
+<section id="ysf">
+	<div class="wrap">
+		<h2>YSF &amp; WIRES-X through a hotspot</h2>
+		<p class="sub">Getting Fusion working through a Pi-Star, WPSD or other MMDVM hotspot comes down to three settings.</p>
+		<div class="split">
+			<div>
+				<table>
+					<tr><th>Setting</th><th>Use</th></tr>
+					<tr><td>YSF mode</td><td><b>DN</b> (V/D mode 2), Studio's default</td></tr>
+					<tr><td>Deviation</td><td><b>Wide</b>, if the hotspot's <code>LowDeviation</code> is 0 (most are)</td></tr>
+					<tr><td>Room ID</td><td>The <b>YSF reflector number</b> from your hotspot's list, such as 99797</td></tr>
+					<tr><td>DG-ID</td><td>Leave blank unless the room asks for one</td></tr>
+				</table>
+				<div class="note"><b>Hotspot hears nothing?</b> Check deviation first. A Narrow/Wide mismatch with the hotspot is the most common reason YSF doesn't work.</div>
+				<h3 style="margin-top:26px">Two ways to change rooms</h3>
+				<p style="color:var(--dim)"><b>From the menu:</b> Quick menu → <kbd>9</kbd> WX lists your saved rooms between <i>Connect by ID</i> and <i>Disconnect</i>. Pick one and press OK.</p>
+				<p style="color:var(--dim)"><b>As channels:</b> on the YSF &amp; WIRES-X page, click <b>Make channel</b> next to a room. That channel's first PTT connects the hotspot to the room, and you talk on the next one. Your hotspot's dashboard shows the room it's connected to.</p>
+			</div>
+			<img src="img/studio-rooms.jpg" alt="The YSF and WIRES-X page in Studio" width="1360" height="820">
+		</div>
+	</div>
+</section>
+
+<section id="changelog">
+	<div class="wrap">
+		<h2>Changelog</h2>
+		<p class="sub">Every release, newest first. The same list is in <a href="https://github.com/mightyfall08/DM32Eternal/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+
+		<article class="log">
+			<header><h3>1.0.0</h3><span class="pill">Latest</span><span class="date">December 13, 2026 · firmware build d12bac8f-wx5</span></header>
+			<h4>Firmware</h4>
+			<ul>
+				<li><b>WIRES-X saved rooms</b> in Quick menu → 9 WX (up to 32).</li>
+				<li><b>YSF room channels:</b> the first PTT connects the hotspot to the room; if the hotspot doesn't answer, the next PTT talks anyway.</li>
+				<li><b>Every menu setting over USB,</b> read and changed live from Studio.</li>
+				<li><b>Modern status bar</b> option (Settings → Display), with every visual style.</li>
+				<li><b>English-only build</b> to make room for new features (about 49 KB of flash free).</li>
+			</ul>
+			<h4>Studio</h4>
+			<ul>
+				<li><b>Codeplug editing:</b> channels, zones and contacts, with multi-select drag and drop, undo and redo, and a change list before Write.</li>
+				<li><b>Channels from contacts,</b> and copying settings between channels.</li>
+				<li><b>YSF &amp; WIRES-X page:</b> rooms, a channel per room, DN by default.</li>
+				<li><b>Startup screen designer.</b></li>
+				<li><b>Live radio settings,</b> with a search box.</li>
+				<li><b>Import and export:</b> CSV, CHIRP and RepeaterBook, talkgroup lists, a .zip of every table, and qdmr. Every import can be undone.</li>
+				<li><b>Demo radio.</b></li>
+			</ul>
+		</article>
+	</div>
+</section>
+
+<section id="faq">
+	<div class="wrap">
+		<h2>Questions</h2>
+		<p class="sub">If something here doesn't answer yours, <a href="https://github.com/mightyfall08/DM32Eternal/issues">open an issue</a>.</p>
+		<details>
+			<summary>Which browsers work?</summary>
+			<div><p>Desktop Chrome or Edge (Windows, macOS, Linux or ChromeOS). Studio and the flasher talk to the cable through Web Serial, which Firefox, Safari and phones don't have.</p></div>
+		</details>
+		<details>
+			<summary>Will I lose my channels when I flash?</summary>
+			<div><p>Flashing from DM32-nxdn-p25 has kept channels and calibration so far, but always keep the backup the flasher makes. You can also export your channels from Studio as a .zip before you flash.</p></div>
+		</details>
+		<details>
+			<summary>Where's the voice codec?</summary>
+			<div><p>It isn't in the download, because it can't be redistributed. The web flasher copies the codec from your own radio as it installs the firmware, or from Baofeng's official firmware file if you choose that.</p></div>
+		</details>
+		<details>
+			<summary>Can I go back to the previous firmware or stock?</summary>
+			<div><p>Yes. Flash any other build with the same web flasher, or Baofeng's official firmware.</p></div>
+		</details>
+		<details>
+			<summary>I changed a setting live. Will Write undo it?</summary>
+			<div><p>No. Studio keeps the open codeplug in step with live changes, including the four tones that live in both places.</p></div>
+		</details>
+		<details>
+			<summary>Does Studio work with other RadioFoundry-based firmware?</summary>
+			<div><p>Mostly, yes. Reading, writing and import/export work with DM32-nxdn-p25 too. The live settings page then shows a shorter list, and the WIRES-X room features need DM32Eternal firmware on the radio.</p></div>
+		</details>
+		<details>
+			<summary>Where's the Spanish menu?</summary>
+			<div><p>DM32Eternal builds are English-only, to free flash for new features. The <a href="https://github.com/mightyfall08/DM32Eternal/tree/main/firmware">firmware folder</a> shows how to build with Spanish included.</p></div>
+		</details>
+	</div>
+</section>
+
+<section id="source">
+	<div class="wrap">
+		<h2>Source &amp; credits</h2>
+		<p class="sub">DM32Eternal stands on other people's work. Thank you to:</p>
+		<div class="grid">
+			<div class="card"><h3>RadioFoundry</h3><p>The open firmware for the DM-32UV that all of this is built on (MIT).</p></div>
+			<div class="card"><h3>DM32-nxdn-p25</h3><p>By lyra XE1POC and contributors: P25, NXDN, YSF and much more, plus the web flasher and CPS engine (<a href="https://github.com/donttellmeimcute/DM32-nxdn-p25">GitHub</a>, GPL-3.0).</p></div>
+			<div class="card"><h3>This project</h3><p>The firmware patches and Studio's source are in the <a href="https://github.com/mightyfall08/DM32Eternal">repository</a>. Firmware changes are GPL-3.0-or-later; Studio is MIT.</p></div>
+		</div>
+	</div>
+</section>
+
+<footer>
+	<div class="wrap">
+		<p>DM32Eternal is an independent hobby project, not affiliated with Baofeng, RadioFoundry or DM32-nxdn-p25. Use it at your own risk and transmit only where you're licensed to.</p>
+		<p><a href="https://github.com/mightyfall08/DM32Eternal">GitHub</a> · <a href="https://github.com/mightyfall08/DM32Eternal/releases">Releases</a> · <a href="https://github.com/mightyfall08/DM32Eternal/issues">Issues</a></p>
+	</div>
+</footer>
+
+</body>
+</html>

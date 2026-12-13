@@ -1,0 +1,4 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,Mode,TStep,Skip,Comment,URCALL,RPT1CALL,RPT2CALL
+1,W1HDN,146.940000,-,0.600000,Tone,110.9,88.5,023,NN,FM,5.00,,Hartford,,,
+2,W1NRG,147.345000,+,0.600000,TSQL,88.5,77.0,023,NN,FM,5.00,,,,,
+3,K1CT,449.925000,-,5.000000,DTCS,88.5,88.5,244,NN,NFM,5.00,,,,,

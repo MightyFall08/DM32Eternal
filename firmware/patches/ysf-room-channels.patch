@@ -1,0 +1,416 @@
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 7982293..140ef3b 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -8444,6 +8444,21 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
+ 		deny(sm, TXDENY_NO_CODEC);	// its voice is the DMR vocoder's
+ 		return;
+ 	}
++	// A channel that names a WIRES-X room: the first press links the node to it (radio_ysf_wx_auto), then PTT talks.
++	// Not while scanning or watching two channels, nor while the last transmission is still ending
++	if (sm->view.ch.mode == RADIO_MODE_YSF && !sm->view.vfo && !sm->view.scan && !dual_running(sm) && !sm->air_tx) {
++		uint8_t wx_auto = radio_ysf_wx_auto(now_ms);
++		if (wx_auto != RADIO_YSF_WX_TALK) {
++			if (wx_auto == RADIO_YSF_WX_SENT) {
++				air_key(sm, now_ms, sm->view.ch.tx_hz);
++				if (sm->view.state != RS_TX)
++					radio_ysf_wx_refused();
++			}
++			radio_ysf_poll(&sm->view.ysf);
++			changed(sm);
++			return;
++		}
++	}
+ #endif
+ #if CONFIG_AIR
+ 	if (air_mode(sm->view.ch.mode)) {
+diff --git a/core/radio/radio_ysf.c b/core/radio/radio_ysf.c
+index 1e5ff6a..b7f43e5 100644
+--- a/core/radio/radio_ysf.c
++++ b/core/radio/radio_ysf.c
+@@ -52,6 +52,7 @@ static struct {
+ 	ysf_wx_rx_t rx;
+ 	ysf_wx_reply_t reply;
+ 	uint32_t room, started_ms;
++	uint32_t auto_room;	// the room a PTT on a room channel last asked for (radio_ysf_wx_auto), 0 none
+ 	uint8_t unit[YSF_WX_UNIT], sequence, command, expected;
+ 	// The RX provider fills reply while ready is false. The radio task
+ 	// copies it to view before releasing that mailbox.
+@@ -222,11 +223,26 @@ static void params_quick(ysf_engine_cfg_t *c)
+ 		ysf_callsign_pack(quick.dest, (uint8_t *)c->dest);
+ }
+ 
++// The stored channel's WIRES-X room or node: the ID of the YSF call target its block names, 0 none (the VFO, no
++// reference, or one that no longer resolves)
++static uint32_t chan_room;
++
++static uint32_t room_id(codeplug_ref_t ref)
++{
++	codeplug_rec_head_t h;
++	uint8_t addr[4u + CODEPLUG_REC_HDR];
++	if (ref.index == 0u || codeplug_target(ref, CODEPLUG_KIND_YSF, &h, addr, 4u) < 4)
++		return 0u;
++	uint32_t id = (uint32_t)addr[0] | (uint32_t)addr[1] << 8 | (uint32_t)addr[2] << 16 | (uint32_t)addr[3] << 24;
++	return id <= YSF_WX_ID_MAX ? id : 0u;
++}
++
+ static void params_channel(const channel_t *ch, uint16_t number, ysf_engine_cfg_t *c)
+ {
+ 	ysf_conv_cfg_t cc;
+ 
+ 	memset(c, 0, sizeof(*c));
++	chan_room = 0u;
+ 	c->silence = dmr_ambe_silence;
+ 	c->cm = YSF_CM_GROUP;
+ 	c->mr = YSF_MR_DIRECT;
+@@ -238,6 +254,7 @@ static void params_channel(const channel_t *ch, uint16_t number, ysf_engine_cfg_
+ 		ysf_callsign_pack(cc.conv.dest, (uint8_t *)c->dest);
+ 		callsigns_to_cfg(NULL, &cc.id, c);
+ 		params_quick(c);
++		chan_room = room_id(cc.conv.room);
+ 		return;
+ 	}
+ 	c->dt = set.dt;
+@@ -381,10 +398,36 @@ static void wx_reset(void)
+ 	__atomic_store_n(&wx.expected, 0, __ATOMIC_RELEASE);
+ 	__atomic_store_n(&wx.ready, false, __ATOMIC_RELEASE);
+ 	wx.staged = wx.transmitting = false;
++	wx.auto_room = 0u;
+ 	memset(&wx.view, 0, sizeof(wx.view));
+ }
+ 
++static bool wx_stage(uint8_t command, uint32_t room, uint32_t now_ms);
++
+ bool radio_ysf_wx_stage(uint8_t command, uint32_t room, uint32_t now_ms)
++{
++	wx.auto_room = 0u;	// a request from the menu: a room channel asks again at its next PTT
++	return wx_stage(command, room, now_ms);
++}
++
++uint32_t radio_ysf_channel_room(void) { return eng != NULL ? chan_room : 0u; }
++
++uint8_t radio_ysf_wx_auto(uint32_t now_ms)
++{
++	uint32_t room = radio_ysf_channel_room();
++	if (room == 0u)
++		return RADIO_YSF_WX_TALK;
++	if (wx.view.state == RADIO_WX_WAITING)
++		return RADIO_YSF_WX_HOLD;	// a request is out: this press neither talks nor asks again
++	if (wx.view.state == RADIO_WX_LINKED && wx.view.room == room)
++		return RADIO_YSF_WX_TALK;
++	if (wx.auto_room == room)
++		return RADIO_YSF_WX_TALK;	// asked already and the node didn't take it: talk, never locked out
++	wx.auto_room = room;
++	return wx_stage(YSF_WX_LINK, room, now_ms) ? RADIO_YSF_WX_SENT : RADIO_YSF_WX_TALK;
++}
++
++static bool wx_stage(uint8_t command, uint32_t room, uint32_t now_ms)
+ {
+ 	if (wx.view.state == RADIO_WX_WAITING || !eng ||
+ 	    (eng->session.fit & (AIR_FIT_RX | AIR_FIT_TX)) != (AIR_FIT_RX | AIR_FIT_TX) ||
+diff --git a/core/radio/radio_ysf.h b/core/radio/radio_ysf.h
+index 3542d1d..b3d61d2 100644
+--- a/core/radio/radio_ysf.h
++++ b/core/radio/radio_ysf.h
+@@ -125,6 +125,13 @@ void radio_ysf_monitor(bool on);
+ bool radio_ysf_poll(radio_ysf_view_t *v);
+ 
+ bool radio_ysf_wx_stage(uint8_t command, uint32_t room, uint32_t now_ms);
++// The stored channel's WIRES-X room or node (its YSF block's call target), 0 none or on the VFO
++uint32_t radio_ysf_channel_room(void);
++// PTT on a YSF channel: talk, or link the node to the channel's room first. The first press on a room channel whose
++// room the node isn't on stages the link (SENT: key the transmitter for it); while a request waits the press does
++// nothing (HOLD); once linked there, or once the node didn't take this room after the radio asked, it talks
++enum { RADIO_YSF_WX_TALK, RADIO_YSF_WX_SENT, RADIO_YSF_WX_HOLD };
++uint8_t radio_ysf_wx_auto(uint32_t now_ms);
+ bool radio_ysf_wx_transmitting(void);
+ void radio_ysf_wx_refused(void);
+ void radio_ysf_wx_tick(uint32_t now_ms);
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 858af61..3761891 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -3344,6 +3344,43 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+ }
+ #endif
+ 
++#if CONFIG_YSF
++// WIRES-X outside its menu (a room channel's first PTT links the node, radio_ysf_wx_auto): what the node said, as a
++// toast. The menu shows the same on its Status row
++static void wx_status_toast(const radio_view_t *v)
++{
++	static uint8_t last = RADIO_WX_IDLE;
++	uint8_t state = v->ysf.wx_state;
++	if (state == last)
++		return;
++	last = state;
++	if (ui_frame()->scr == SCR_YSF_WX || state == RADIO_WX_IDLE)
++		return;
++	static char text[48];
++	sbuf_t b;
++	sb_init(&b, text, sizeof text);
++	switch (state) {
++	case RADIO_WX_WAITING: sb_str(&b, TR(YSF_WX_WAITING, "Waiting for node")); break;
++	case RADIO_WX_LINKED: {
++		radio_ysf_wx_view_t info;
++		ui_svc_ysf_wx_info(&info);
++		sb_str(&b, TR(YSF_WX_LINKED, "Connected"));
++		if (info.name[0]) {
++			sb_chr(&b, ' ');
++			sb_str(&b, info.name);
++		}
++		break;
++	}
++	case RADIO_WX_UNLINKED: sb_str(&b, TR(YSF_WX_UNLINKED, "Disconnected")); break;
++	case RADIO_WX_BUSY: sb_str(&b, TR(YSF_WX_BUSY, "Node busy")); break;
++	case RADIO_WX_OFFLINE: sb_str(&b, TR(YSF_WX_OFFLINE, "Unavailable")); break;
++	case RADIO_WX_TIMEOUT: sb_str(&b, TR(YSF_WX_NO_REPLY, "No reply")); break;
++	default: sb_str(&b, TR(YSF_WX_REFUSED, "TX refused")); break;
++	}
++	ui_toast(text);
++}
++#endif
++
+ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ {
+ 	static uint32_t serial_seen;
+@@ -3461,6 +3498,7 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #endif
+ #if CONFIG_YSF
+ 	ui_ysf_recent_update(v, now);
++	wx_status_toast(v);
+ #endif
+ #if CONFIG_P25 || CONFIG_NXDN
+ 	recent_air_update(v);
+diff --git a/core/ysf/ysf_codeplug.c b/core/ysf/ysf_codeplug.c
+index 96a9d95..c2f497b 100644
+--- a/core/ysf/ysf_codeplug.c
++++ b/core/ysf/ysf_codeplug.c
+@@ -71,6 +71,11 @@ void ysf_conv_decode(const uint8_t *b, int len, ysf_conv_t *out)
+ 	} else {
+ 		strcpy(out->dest, YSF_CP_DEST_ALL);
+ 	}
++	if (len >= (int)(YSF_CP_ROOM_AT + CODEPLUG_REF_LEN)) {
++		out->room = codeplug_ref_at(&b[YSF_CP_ROOM_AT]);
++	} else {
++		out->room.index = out->room.check = 0;
++	}
+ }
+ 
+ void ysf_conv_encode(const ysf_conv_t *c, uint8_t out[YSF_CP_CONV_LEN])
+diff --git a/core/ysf/ysf_codeplug.h b/core/ysf/ysf_codeplug.h
+index 0d91c7a..378958a 100644
+--- a/core/ysf/ysf_codeplug.h
++++ b/core/ysf/ysf_codeplug.h
+@@ -8,6 +8,7 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ #include "codeplug/codeplug.h"
++#include "codeplug/codeplug_records.h"
+ #include "ysf/ysf_frame.h"
+ 
+ #define YSF_CP_DGID_MAX		127u
+@@ -29,8 +30,13 @@ typedef struct {
+ 	uint8_t rx_dgid;	// 0: any DG-ID
+ 	uint8_t tx_dgid;	// the DG-ID sent (FICH SC)
+ 	char dest[YSF_CALLSIGN_LEN + 1];	// the destination call sign, NUL-terminated ("ALL" when unset)
++	codeplug_ref_t room;	// the WIRES-X room or node the channel talks to (a YSF call target), index 0 = none
+ } ysf_conv_t;
+ 
++// After the 13 bytes a writer may store the channel's room: a reference to a YSF call target (codeplug_records.h,
++// docs/spec/channel-modes.md 5.1), 4 octets at YSF_CP_ROOM_AT. Firmware that doesn't know it keeps it (ysf_conv_save)
++#define YSF_CP_ROOM_AT		13u
++
+ // The radio-wide call signs: this radio's identity, NUL-terminated, empty when unset
+ typedef struct {
+ 	char src[YSF_CALLSIGN_LEN + 1];
+diff --git a/tests/host/radioCoreTest.c b/tests/host/radioCoreTest.c
+index 4f7c4c2..7fe94bf 100644
+--- a/tests/host/radioCoreTest.c
++++ b/tests/host/radioCoreTest.c
+@@ -13216,6 +13216,96 @@ static void test_ysf_wiresx(void)
+ 
+ // Quick's DG-ID and destination on a stored YSF channel, as P25's: for now and dotted until a save, which writes
+ // only those fields. The tag layer is the real one here: a saved channel reads back with them
++// A stored YSF channel that names a WIRES-X room (its block's call target reference, ysf_codeplug.h): the first PTT
++// links the node to the room instead of talking, PTT held meanwhile sends nothing more, then PTT talks. A room the node
++// didn't take after the radio asked never locks the channel out: the next press talks
++static void test_ysf_room_channel(void)
++{
++	static const char identity[] = "XE1ABC    DOWN      UP        ";
++	setup_codeplug();
++	cp_radio_name = "xe1abc";
++	add(3, "KC-WIDE", 446100000, RADIO_MODE_DMR, false, 2);
++	ysf_conv_t conv = { .dt = YSF_DT_VD_MODE2 };
++	strcpy(conv.dest, "ALL");
++	CHECK(ysf_conv_save(3, &chans[3], &conv));
++	uint8_t rec[CODEPLUG_REC_HDR + 5u];
++	memset(rec, 0xFF, sizeof rec);
++	rec[0] = CODEPLUG_KIND_YSF;
++	rec[1] = CODEPLUG_TARGET_GROUP;
++	memcpy(&rec[2], "KC-WIDE", 7);
++	rec[18] = (uint8_t)32453u;
++	rec[19] = (uint8_t)(32453u >> 8);
++	rec[20] = rec[21] = 0;
++	kv_t3_set((uint16_t)(CODEPLUG_KEY_TARGET + 4u), rec, sizeof rec);
++	uint8_t blk[YSF_CP_CONV_LEN + CODEPLUG_REF_LEN];
++	ysf_conv_encode(&conv, blk);
++	uint16_t check = codeplug_name_check("KC-WIDE");
++	blk[YSF_CP_ROOM_AT] = 5;	// slot 4 + 1
++	blk[YSF_CP_ROOM_AT + 1] = 0;
++	blk[YSF_CP_ROOM_AT + 2] = (uint8_t)check;
++	blk[YSF_CP_ROOM_AT + 3] = (uint8_t)(check >> 8);
++	const codeplug_tag_t t = { .kind = CODEPLUG_KIND_YSF, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
++	CHECK(codeplug_tag_write(3, chans[3].name, &t, blk, sizeof blk));
++	kv_t3_set(CODEPLUG_KEY_MODE_SET + CODEPLUG_KIND_YSF, identity, sizeof identity - 1);
++	ysf_conv_cfg_t cc;
++	CHECK(ysf_conv_load(3, &chans[3], &cc) && cc.conv.room.index == 5 && cc.conv.room.check == check);
++	start();
++	sm.set.talk_permit = false;
++	req(RREQ_ZONE_POS, 2);
++	run(100);
++	CHECK(sm.view.channel_number == 3 && sm.view.ch.mode == RADIO_MODE_YSF && radio_ysf_running());
++	CHECK(radio_ysf_channel_room() == 32453);
++
++	// The first press: the link request, keyed by the radio (tx_auto), not voice
++	req(RREQ_PTT, 1);
++	CHECK(sm.view.state == RS_TX && sm.view.tx_auto && hw.keyed);
++	run(1500);
++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_WAITING);	// PTT still held: nothing more went out
++	wx_reply_on_air(0x41, '3', 0, 0);
++	radio_ysf_wx_view_t wx;
++	radio_get_ysf_wx(&wx);
++	CHECK(sm.view.ysf.wx_state == RADIO_WX_LINKED && wx.room == 32453);
++	CHECK(!hw.keyed);
++	req(RREQ_PTT, 0);
++	run(100);
++
++	// Linked there: PTT talks
++	req(RREQ_PTT, 1);
++	run(200);
++	CHECK(hw.keyed && sm.view.state == RS_TX && !sm.view.tx_auto);
++	req(RREQ_PTT, 0);
++	run(500);
++	CHECK(!hw.keyed);
++
++	// Linked elsewhere from the menu (no answer this time): the channel asks again at its next press
++	CHECK(radio_req_ysf_wx(YSF_WX_LINK, 11111, sm.view.ch.rx_hz));
++	run(8000);
++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_TIMEOUT);
++	req(RREQ_PTT, 1);
++	CHECK(hw.keyed && sm.view.tx_auto);
++	run(200);
++	req(RREQ_PTT, 0);
++	run(8000);
++	CHECK(!hw.keyed && sm.view.ysf.wx_state == RADIO_WX_TIMEOUT);
++	// ... the node didn't answer the radio's own request for this room: the next press talks
++	req(RREQ_PTT, 1);
++	run(200);
++	CHECK(hw.keyed && sm.view.state == RS_TX && !sm.view.tx_auto);
++	req(RREQ_PTT, 0);
++	run(500);
++	CHECK(!hw.keyed);
++
++	// A target deleted from under the channel: no room, PTT talks from the first press
++	kv_t3_set((uint16_t)(CODEPLUG_KEY_TARGET + 4u), rec, 3);
++	req(RREQ_ZONE_POS, 1);
++	run(100);
++	req(RREQ_ZONE_POS, 2);
++	run(100);
++	CHECK(radio_ysf_channel_room() == 0);
++	kv_t3_clear();
++	cp_radio_name = "";
++}
++
+ static void test_ysf_quick(void)
+ {
+ 	radio_ysf_settings_t s;
+@@ -15044,6 +15134,7 @@ int main(int argc, char **argv)
+ 	test_ysf_vfo_tx();
+ 	test_ysf_pcm_handoff();
+ 	test_ysf_wiresx();
++	test_ysf_room_channel();
+ 	test_ysf_quick();
+ #endif
+ #if CONFIG_YSF && CONFIG_P25 && CONFIG_IMBE
+diff --git a/tests/host/uiFlowTest.c b/tests/host/uiFlowTest.c
+index eda6b09..9072aaf 100644
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3405,6 +3405,13 @@ static void wiresx_saved_checks(void)
+ 			printf("# PASS WIRES-X saved rooms: %s\n", paths[i][0]);
+ 		}
+ 	}
++	// Outside the menu the node's answer shows as a toast (a room channel's PTT links from Home)
++	if (!sim_run("wait:7000 quick 9 down ok 0 0 0 1 4 ok back back expect:screen=home wait:6500 expect:shows=No_reply", err, sizeof err)) {
++		printf("FAIL WIRES-X saved rooms: the answer shows on Home: %s\n", err);
++		fails++;
++	} else {
++		printf("# PASS WIRES-X saved rooms: the answer shows on Home\n");
++	}
+ 	// A codeplug written while the menu is open: the list follows it
+ 	wx_target(5, CODEPLUG_KIND_YSF, 0x01, "Added later", 40595);
+ 	if (!sim_run("quick 9 down down down down down expect:focus=Added_later down expect:focus=Test_room back back", err, sizeof err)) {
+diff --git a/tests/host/ysfCodeplugTest.c b/tests/host/ysfCodeplugTest.c
+index 1584b37..152e470 100644
+--- a/tests/host/ysfCodeplugTest.c
++++ b/tests/host/ysfCodeplugTest.c
+@@ -90,7 +90,7 @@ static void test_vectors(void)
+ 			CHECK(c.dt == h(w[2]) && c.narrow == (h(w[3]) != 0) && c.rx_dgid == h(w[4]) && c.tx_dgid == h(w[5]) &&
+ 			      strcmp(c.dest, w[6]) == 0);
+ 		} else if (strcmp(w[0], "ysfenc") == 0) {
+-			ysf_conv_t c = { (uint8_t)h(w[1]), h(w[2]) != 0, (uint8_t)h(w[3]), (uint8_t)h(w[4]), "" };
++			ysf_conv_t c = { (uint8_t)h(w[1]), h(w[2]) != 0, (uint8_t)h(w[3]), (uint8_t)h(w[4]), "", { 0, 0 } };
+ 			uint8_t e[YSF_CP_CONV_LEN];
+ 			strcpy(c.dest, w[5]);
+ 			ysf_conv_encode(&c, e);
+@@ -370,12 +370,49 @@ static void test_targets_each(void)
+ 	CHECK(codeplug_kv_remove(CODEPLUG_KEY_TARGET + 5u) && codeplug_targets_each(CODEPLUG_KIND_YSF, 0, NULL, NULL) == 3);
+ }
+ 
++// A channel's room (YSF_CP_ROOM_AT): read from a longer block, none from the 13 bytes, and kept when the radio saves
++// the channel (Quick fields, an edit on the radio)
++static void test_conv_room(void)
++{
++	ysf_conv_t yc = { .dt = YSF_DT_VD_MODE2, .rx_dgid = 0, .tx_dgid = 0, .dest = "ALL" };
++	uint8_t blk[YSF_CP_CONV_LEN + CODEPLUG_REF_LEN] = { 0 };
++	codeplug_tag_t t = { .kind = CODEPLUG_KIND_YSF, .system = CODEPLUG_SYSTEM_NONE, .flags = CODEPLUG_TAG_TX };
++	ysf_conv_cfg_t cfg;
++	channel_t c;
++	ysf_conv_t d;
++
++	ysf_conv_decode(blk, 0, &d);
++	CHECK(d.room.index == 0);
++	ysf_conv_encode(&yc, blk);
++	ysf_conv_decode(blk, YSF_CP_CONV_LEN, &d);
++	CHECK(d.room.index == 0 && d.room.check == 0);
++	blk[13] = 3; blk[14] = 0; blk[15] = 0x34; blk[16] = 0x12;
++	ysf_conv_decode(blk, YSF_CP_CONV_LEN + 3, &d);	// a reference cut short reads as none
++	CHECK(d.room.index == 0);
++	ysf_conv_decode(blk, sizeof blk, &d);
++	CHECK(d.room.index == 3 && d.room.check == 0x1234 && d.dt == YSF_DT_VD_MODE2 && strcmp(d.dest, "ALL") == 0);
++
++	fresh();
++	fits = true;
++	c = make("CT Room", 438800000, 438800000);
++	CHECK(codeplug_set_channel(12, &c));
++	CHECK(codeplug_tag_write(12, "CT Room", &t, blk, sizeof blk));
++	CHECK(codeplug_channel(12, &c) && ysf_conv_load(12, &c, &cfg) && cfg.conv.room.index == 3 &&
++	      cfg.conv.room.check == 0x1234);
++	// Saved from the radio with a new DG-ID: the room stays
++	yc.rx_dgid = yc.tx_dgid = 20;
++	CHECK(ysf_conv_save(12, &c, &yc));
++	CHECK(codeplug_channel(12, &c) && ysf_conv_load(12, &c, &cfg) && cfg.conv.rx_dgid == 20 &&
++	      cfg.conv.room.index == 3 && cfg.conv.room.check == 0x1234);
++}
++
+ int main(void)
+ {
+ 	test_vectors();
+ 	test_conv_load();
+ 	test_conv_save();
+ 	test_targets_each();
++	test_conv_room();
+ 	sim_flash_free();
+ 	if (failures) {
+ 		printf("ysfCodeplugTest: %d failure(s)\n", failures);

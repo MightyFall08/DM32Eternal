@@ -1,0 +1,482 @@
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -10261,6 +10261,96 @@
+ 	}
+ }
+ 
++// ---- Settings over USB (debuglink_settings.c): the menu's own rows, so a CPS shows what the radio does ----
++
++bool ui_set_info(uint8_t g, uint8_t i, ui_set_info_t *out)
++{
++	const set_item_t *s = g + 1u < GROUPS ? set_nth(g, i) : NULL;	// the zone scan page is a Tools page
++	if (s == NULL)
++		return false;
++	memset(out, 0, sizeof *out);
++	out->type = s->type;
++	out->id = s->id;
++	out->name = set_name(s, true);
++	if (s->type == ST_ACTION)
++		return true;
++	out->value = ui_svc_setting_get(s->id);
++	out->dim = set_why_not(s) != NULL;
++	if (s->type == ST_LIST) {
++		out->n = s->n;
++	} else {
++		out->min = s->min;
++		out->max = s->max;
++		out->step = s->step;
++		out->unit = s->unit;
++	}
++	set_value_text(s, out->value, out->text, sizeof out->text);
++	return true;
++}
++
++const char *ui_set_choice(uint8_t g, uint8_t i, uint8_t k, int16_t *value)
++{
++	const set_item_t *s = g + 1u < GROUPS ? set_nth(g, i) : NULL;
++	if (s == NULL || s->type != ST_LIST || k >= s->n)
++		return NULL;
++	*value = s->values[k];
++#if CONFIG_KEY_ASSIGN
++	if (s->id >= UI_SET_KEY_FIRST && s->id <= UI_SET_KEY_LAST && !ui_svc_key_offered(s->id, s->values[k]))
++		return "";	// not offered for this key: the CPS leaves it out
++#endif
++	return tr_en(s->names[k]);
++}
++
++// The shown row with this setting id, NULL when none (or it is greyed out on this radio)
++static const set_item_t *set_by_id(uint8_t id)
++{
++	for (uint8_t g = 0; g + 1u < GROUPS; g++) {
++		const set_item_t *s;
++		for (uint16_t i = 0; (s = set_nth(g, i)) != NULL; i++) {
++			if (s->type != ST_ACTION && s->id == id)
++				return set_why_not(s) == NULL ? s : NULL;
++		}
++	}
++	return NULL;
++}
++
++bool ui_set_remote_ok(uint8_t id, int32_t v)
++{
++	const set_item_t *s = set_by_id(id);
++	if (s == NULL)
++		return false;
++	switch (s->type) {
++	case ST_TOGGLE:
++		return v == 0 || v == 1;
++	case ST_NUMBER:
++		return v >= s->min && v <= s->max;
++	case ST_LIST:
++		for (uint8_t k = 0; k < s->n; k++) {
++			if (s->values[k] != v)
++				continue;
++#if CONFIG_KEY_ASSIGN
++			if (id >= UI_SET_KEY_FIRST && id <= UI_SET_KEY_LAST)
++				return ui_svc_key_offered(id, v);
++#endif
++			return true;
++		}
++		return false;
++	default:
++		return false;
++	}
++}
++
++// On the UI task (UI_EV_REMOTE_SETTING): stored and acted on as the row's own OK does
++bool ui_set_remote(uint8_t id, int32_t v)
++{
++	if (!ui_set_remote_ok(id, v))
++		return false;
++	const set_item_t *s = set_by_id(id);
++	if (ui_svc_setting_get(id) != v)
++		set_store(s, v);
++	return true;
++}
++
+ static void group_select(uint16_t i, bool hold)
+ {
+ 	const set_item_t *s = set_item_at(i);
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -238,6 +238,26 @@
+ void ui_filter_reset(void);
+ void ui_filter_rebuild(void);
+ void ui_menus_save_failed(void);	// a codeplug write failed: what waited for it is dropped (ui_menus.c)
++#if CONFIG_UI_SETTINGS
++// Settings over USB (ui_menus.c, debuglink_settings.c): row i of Settings group g (ui_set_group_count groups,
++// ui_set_item_count rows each, hidden rows left out) as the menu shows it. type: 0 toggle, 1 list, 2 number, 3 action
++typedef struct {
++	uint8_t type, id, n;		// n: a list's choices (ui_set_choice)
++	bool dim;			// greyed out on this radio (not in this build, or nothing to set)
++	int16_t min, max, step;		// a number's
++	const char *name, *unit;	// English; unit NULL for none
++	int32_t value;
++	char text[24];			// the value as the row shows it
++} ui_set_info_t;
++bool ui_set_info(uint8_t g, uint8_t i, ui_set_info_t *out);
++// A list's choice k: its English name and value; "" for one not offered here (a key's), NULL past the end
++const char *ui_set_choice(uint8_t g, uint8_t i, uint8_t k, int16_t *value);
++bool ui_set_remote_ok(uint8_t id, int32_t v);	// a shown, settable row has id and takes v (any task)
++bool ui_set_remote(uint8_t id, int32_t v);	// stored and applied as the menu does (the UI task only)
++uint8_t ui_set_group_count(void);
++uint8_t ui_set_item_count(uint8_t g);
++tr_id_t ui_set_group_name(uint8_t g);
++#endif
+ #if CONFIG_ZONE_EDIT
+ // A list shows again, or the codeplug changed under it (ui_menus.c): the zone editor's focus follows its change
+ void ui_menus_resume(void);
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -576,6 +576,7 @@
+ 				// says why
+ 	UI_EV_APPLY_THEME,
+ 	UI_EV_CODEPLUG_FOREIGN,	// a codeplug write is held: ask what to do with another firmware's codeplug
++	UI_EV_REMOTE_SETTING,	// a CPS set setting id to (int32_t)ms over USB (debuglink_settings.c): ui_set_remote
+ } ui_event_kind_t;
+ 
+ typedef struct {
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -788,6 +788,11 @@
+ 	case UI_EV_APPLY_THEME:
+ 		ui_apply_setting(UI_SET_THEME, ui_svc_setting_get(UI_SET_THEME));
+ 		break;
++#if CONFIG_UI_SETTINGS
++	case UI_EV_REMOTE_SETTING:
++		(void)ui_set_remote((uint8_t)ev->id, (int32_t)ev->ms);
++		break;
++#endif
+ 	case UI_EV_CODEPLUG_FOREIGN:
+ 		ui_st.toast = NULL;	// the screen that asked may have said "Saved": the question says what happens
+ 		if (stack[sp].scr != SCR_CP_FOREIGN)
+--- a/core/debuglink/debuglink.c
++++ b/core/debuglink/debuglink.c
+@@ -892,6 +892,8 @@
+ 		return debuglink_cmd_hwopt(req, len, out, cap);
+ 	case DL_CMD_SATELLITE:
+ 		return debuglink_cmd_satellite(req, len, out, cap);
++	case DL_CMD_SETTINGS:
++		return debuglink_cmd_settings(req, len, out, cap);
+ #if CONFIG_AIR_RAW
+ 	case DL_CMD_AIR:
+ 		return debuglink_cmd_air(req, len, out, cap);
+--- a/core/debuglink/debuglink.h
++++ b/core/debuglink/debuglink.h
+@@ -143,6 +143,8 @@
+ size_t debuglink_cmd_audio_probe(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
+ // Satellite TLE transaction protocol (debuglink_satellite.c); unavailable without CONFIG_SATELLITE_TLE
+ size_t debuglink_cmd_satellite(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
++// The Settings menu's rows over USB (debuglink_settings.c); unavailable without CONFIG_UI_SETTINGS
++size_t debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap);
+ // The dmr_ext section (debuglink_view_ext.c): emergency state, alert and settings, the ETSI data counters, CW ID
+ void debuglink_view_dmr_ext(dl_text_t *t);
+ // The roam section (debuglink_view_roam.c); built without CONFIG_DMR_ROAMING it says "roam.built=0"
+--- a/core/debuglink/debuglink_proto.h
++++ b/core/debuglink/debuglink_proto.h
+@@ -39,8 +39,12 @@
+ 	DL_CMD_CPKV		= 0x23,	// a key of the codeplug settings area: read, write, remove (debuglink_cpkv.c, 3.27)
+ 	DL_CMD_AIR		= 0x24,	// the air interface on the bench: tap, session, RX, TX (CONFIG_AIR_RAW; debuglink_air.c, 3.28)
+ 	DL_CMD_SATELLITE	= 0x26,	// selected satellite TLE records (debuglink_satellite.c; CONFIG_SATELLITE_TLE, 3.30)
++	DL_CMD_SETTINGS		= 0x27,	// the Settings menu's rows: list, choices, set (debuglink_settings.c)
+ };
+ 
++// DL_CMD_SETTINGS operations (first payload byte; debuglink_settings.c)
++enum { DL_SETTINGS_GROUPS = 0, DL_SETTINGS_ROWS = 1, DL_SETTINGS_CHOICES = 2, DL_SETTINGS_SET = 3 };
++
+ // DL_CMD_T3 operations (first payload byte; docs/spec/debuglink.md 3.26). Little endian
+ enum {
+ 	DL_T3_RESET = 1,	// the staged system back to empty
+--- a/core/debuglink/debuglink_settings.c
++++ b/core/debuglink/debuglink_settings.c
+@@ -0,0 +1,121 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// DL_CMD_SETTINGS: the Settings menu over USB, row by row as the radio shows it, so a CPS can show and change every
++// setting the radio has (DM-32 Studio). Reads run on the host task; a change goes to the UI task as an event and is
++// stored and applied there exactly as the row's own OK would (ui_set_remote)
++//
++// Requests (first byte the operation):
++//   GROUPS                 -> "groups=N\n" then "g<k>=<rows>|<name>\n"
++//   ROWS g, first          -> "r<i>=<type>,<id>,<value>,<dim>,<min>,<max>,<step>,<choices>|<name>|<unit>|<shown>\n",
++//                             and "next=<i>\n" when the reply was full (ask again from there)
++//   CHOICES g, i, first    -> "c=<value>|<name>\n" per choice offered here, "next=<k>\n" when full
++//   SET id, value i32 LE   -> status only: OK queued, BAD_ARG not a shown row or not a value it takes, BUSY queue full
++#include <string.h>
++#include "config.h"
++#include "debuglink/debuglink.h"
++#include "debuglink/debuglink_proto.h"
++#include "debuglink/dl_fmt.h"
++#include "debuglink/dl_frame.h"
++#include "ui/i18n.h"
++#include "ui/ui_svc.h"
++#include "ui/ui_nav.h"
++
++#if CONFIG_UI_SETTINGS
++static size_t text_reply(const dl_text_t *t)
++{
++	return 1u + t->len;
++}
++
++static void row_line(dl_text_t *t, uint8_t i, const ui_set_info_t *s)
++{
++	dl_text(t, "r%u=%u,%u,%ld,%u,%d,%d,%d,%u|%s|%s|%s\n", i, s->type, s->id, (long)s->value, s->dim ? 1u : 0u,
++		s->min, s->max, s->step, s->n, s->name != NULL ? s->name : "", s->unit != NULL ? s->unit : "", s->text);
++}
++
++size_t __attribute__((noinline)) debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
++{
++	dl_text_t t;
++	if (len < 1u || cap < 32u) {
++		out[0] = DL_ST_BAD_ARG;
++		return 1;
++	}
++	out[0] = DL_ST_OK;
++	dl_text_init(&t, (char *)out + 1, cap - 1u - 12u);	// room kept for next=
++	switch (req[0]) {
++	case DL_SETTINGS_GROUPS: {
++		uint8_t n = ui_set_group_count();
++		dl_text(&t, "groups=%u\n", n);
++		for (uint8_t g = 0; g < n; g++)
++			dl_text(&t, "g%u=%u|%s\n", g, ui_set_item_count(g), tr_en(ui_set_group_name(g)));
++		return text_reply(&t);
++	}
++	case DL_SETTINGS_ROWS: {
++		if (len < 3u || req[1] >= ui_set_group_count())
++			break;
++		uint8_t n = ui_set_item_count(req[1]);
++		for (uint8_t i = req[2]; i < n; i++) {
++			ui_set_info_t s;
++			size_t before = t.len;
++			if (!ui_set_info(req[1], i, &s))
++				break;
++			row_line(&t, i, &s);
++			if (t.full) {
++				t.len = before;
++				t.full = false;
++				t.cap += 12u;
++				dl_text(&t, "next=%u\n", i);
++				break;
++			}
++		}
++		return text_reply(&t);
++	}
++	case DL_SETTINGS_CHOICES: {
++		if (len < 4u || req[1] >= ui_set_group_count())
++			break;
++		int16_t v;
++		const char *name;
++		for (uint8_t k = req[3]; (name = ui_set_choice(req[1], req[2], k, &v)) != NULL; k++) {
++			if (name[0] == '\0')
++				continue;
++			size_t before = t.len;
++			dl_text(&t, "c=%d|%s\n", v, name);
++			if (t.full) {
++				t.len = before;
++				t.full = false;
++				t.cap += 12u;
++				dl_text(&t, "next=%u\n", k);
++				break;
++			}
++		}
++		return text_reply(&t);
++	}
++	case DL_SETTINGS_SET: {
++		if (len < 6u)
++			break;
++		int32_t v = (int32_t)((uint32_t)req[2] | ((uint32_t)req[3] << 8) | ((uint32_t)req[4] << 16) |
++				      ((uint32_t)req[5] << 24));
++		if (!ui_set_remote_ok(req[1], v))
++			break;
++		ui_event_t ev;
++		memset(&ev, 0, sizeof ev);
++		ev.kind = UI_EV_REMOTE_SETTING;
++		ev.id = req[1];
++		ev.ms = (uint32_t)v;
++		out[0] = ui_notify(&ev) ? DL_ST_OK : DL_ST_BUSY;
++		return 1;
++	}
++	default:
++		break;
++	}
++	out[0] = DL_ST_BAD_ARG;
++	return 1;
++}
++#else
++size_t debuglink_cmd_settings(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
++{
++	(void)req;
++	(void)len;
++	(void)cap;
++	out[0] = DL_ST_UNAVAILABLE;
++	return 1;
++}
++#endif
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3376,6 +3376,146 @@
+ }
+ #endif
+ 
++// Settings over USB (DM-32 Studio): every shown row listed as the menu has it, and a change made through the UI task
++#if TEST_DL_SETTINGS
++#include "debuglink/debuglink.h"
++#include "debuglink/debuglink_proto.h"
++#include "debuglink/dl_frame.h"
++
++static size_t dl_settings(const uint8_t *req, uint16_t len, char *text)
++{
++	static uint8_t out[1024];
++	size_t n = debuglink_cmd_settings(req, len, out, sizeof out);
++	if (text != NULL) {
++		memcpy(text, out + 1, n - 1);
++		text[n - 1] = '\0';
++	}
++	return out[0];
++}
++#endif
++
++static void usb_settings_checks(void)
++{
++#if CONFIG_UI_SETTINGS
++	char err[256] = "";
++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
++	int found = -1, fg = -1, fi = -1, rows = 0, num_g = -1, num_i = -1;
++	ui_set_info_t num;
++	for (uint8_t g = 0; g < ui_set_group_count(); g++) {
++		for (uint8_t i = 0; i < ui_set_item_count(g); i++) {
++			ui_set_info_t s;
++			if (!ui_set_info(g, i, &s)) {
++				printf("FAIL USB settings: row %u/%u listed but not described\n", g, i);
++				fails++;
++				continue;
++			}
++			rows++;
++			if (s.type == 1 && s.id == UI_SET_RADIO_LED_MODE)
++				found = s.id, fg = g, fi = i;
++			if (s.type == 2 && !s.dim && num_g < 0 && s.max > s.min)
++				num = s, num_g = g, num_i = i;
++		}
++	}
++	if (rows < 40 || found < 0 || num_g < 0) {
++		printf("FAIL USB settings: %d rows, Status LEDs %s, a number row %s\n", rows, found < 0 ? "missing" : "found",
++		       num_g < 0 ? "missing" : "found");
++		fails++;
++		return;
++	}
++	printf("# PASS USB settings: %d rows described\n", rows);
++	if (ui_set_info((uint8_t)ui_set_group_count(), 0, &num) || ui_set_info(0, 200, &num)) {
++		printf("FAIL USB settings: a row past the end described\n");
++		fails++;
++	}
++	ui_set_info(num_g, num_i, &num);
++
++	// Choices: the list's own values; one not among them and an id with no row are refused
++	int16_t v0, v1;
++	if (ui_set_choice(fg, fi, 0, &v0) == NULL || ui_set_choice(fg, fi, 1, &v1) == NULL) {
++		printf("FAIL USB settings: Status LEDs has no choices\n");
++		fails++;
++		return;
++	}
++	int32_t cur = ui_svc_setting_get(UI_SET_RADIO_LED_MODE);
++	int32_t want = cur == v0 ? v1 : v0;
++	if (!ui_set_remote_ok(UI_SET_RADIO_LED_MODE, want) || ui_set_remote_ok(UI_SET_RADIO_LED_MODE, 1234) ||
++	    ui_set_remote_ok(UI_SET_COUNT, 0) || ui_set_remote_ok(num.id, num.max + 1) ||
++	    !ui_set_remote_ok(num.id, num.min)) {
++		printf("FAIL USB settings: value checks\n");
++		fails++;
++	} else {
++		printf("# PASS USB settings: values checked against the row\n");
++	}
++#if TEST_DL_SETTINGS
++	char text[1100];
++	uint8_t q[8] = { DL_SETTINGS_GROUPS };
++	if (dl_settings(q, 1, text) != DL_ST_OK || strstr(text, "groups=") == NULL || strstr(text, "|Display\n") == NULL) {
++		printf("FAIL USB settings: GROUPS: %s\n", text);
++		fails++;
++	}
++	q[0] = DL_SETTINGS_ROWS; q[1] = (uint8_t)fg; q[2] = 0;
++	char line[48];
++	snprintf(line, sizeof line, "r%d=1,%d,", fi, UI_SET_RADIO_LED_MODE);
++	if (dl_settings(q, 3, text) != DL_ST_OK || strstr(text, line) == NULL || strstr(text, "|Status LEDs|") == NULL) {
++		printf("FAIL USB settings: ROWS: %s\n", text);
++		fails++;
++	}
++	q[0] = DL_SETTINGS_CHOICES; q[1] = (uint8_t)fg; q[2] = (uint8_t)fi; q[3] = 0;
++	snprintf(line, sizeof line, "c=%d|", v1);
++	if (dl_settings(q, 4, text) != DL_ST_OK || strstr(text, line) == NULL) {
++		printf("FAIL USB settings: CHOICES: %s\n", text);
++		fails++;
++	}
++	// Every group's rows fit or say where to go on, and each line names its row
++	for (uint8_t g = 0; g < ui_set_group_count(); g++) {
++		int seen = 0;
++		q[0] = DL_SETTINGS_ROWS; q[1] = g; q[2] = 0;
++		for (int guard = 0; guard < 8; guard++) {
++			dl_settings(q, 3, text);
++			for (char *p = text; (p = strstr(p, "\nr")) != NULL || (p == NULL && 0); p++)
++				seen++;
++			seen += text[0] == 'r';
++			char *nx = strstr(text, "next=");
++			if (nx == NULL)
++				break;
++			q[2] = (uint8_t)atoi(nx + 5);
++		}
++		if (seen != ui_set_item_count(g)) {
++			printf("FAIL USB settings: group %u: %d rows over USB, %u on the radio\n", g, seen, ui_set_item_count(g));
++			fails++;
++		}
++	}
++	uint8_t bad[6] = { DL_SETTINGS_SET, UI_SET_RADIO_LED_MODE, 0xD2, 0x04, 0, 0 };	// 1234
++	uint8_t set[6] = { DL_SETTINGS_SET, UI_SET_RADIO_LED_MODE, (uint8_t)want, (uint8_t)(want >> 8), 0, 0 };
++	if (dl_settings(bad, 6, NULL) != DL_ST_BAD_ARG || dl_settings(set, 6, NULL) != DL_ST_OK) {
++		printf("FAIL USB settings: SET status\n");
++		fails++;
++	}
++#else
++	ui_event_t ev = { .kind = UI_EV_REMOTE_SETTING, .id = UI_SET_RADIO_LED_MODE, .ms = (uint32_t)want };
++	ui_notify(&ev);
++#endif
++	if (ui_svc_setting_get(UI_SET_RADIO_LED_MODE) != cur) {
++		printf("FAIL USB settings: stored before the UI task took it\n");
++		fails++;
++	}
++	if (!sim_run("wait:200", err, sizeof err) || ui_svc_setting_get(UI_SET_RADIO_LED_MODE) != want) {
++		printf("FAIL USB settings: the change didn't reach the setting (%ld, wanted %ld) %s\n",
++		       (long)ui_svc_setting_get(UI_SET_RADIO_LED_MODE), (long)want, err);
++		fails++;
++	} else {
++		printf("# PASS USB settings: a change goes through the UI task\n");
++	}
++	// The menu shows it
++	char path[96];
++	snprintf(path, sizeof path, "expect:screen=home");
++	if (!sim_run(path, err, sizeof err)) {
++		printf("FAIL USB settings: Home after a change: %s\n", err);
++		fails++;
++	}
++#endif
++}
++
+ static void wiresx_saved_checks(void)
+ {
+ #if CONFIG_YSF
+@@ -3453,6 +3593,7 @@
+ #endif
+ 	scan_and_dv_checks();
+ 	wiresx_saved_checks();
++	usb_settings_checks();
+ #if CONFIG_DSTAR
+ 	dstar_received_checks();
+ #endif
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -922,7 +922,8 @@
+ 	./uiFlowTestBubbleCompact --bubbles
+ 
+ uiFlowTest: uiFlowTest.c $(UIDEPS)
+-	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -o $@ uiFlowTest.c $(UIAPP) -lz -lm
++	$(CC) $(UIFLAGS) -DCONFIG_P25=1 -DCONFIG_P25_TRUNK=1 -DCONFIG_NXDN=1 -DCONFIG_YSF=1 -DTEST_DL_SETTINGS=1 -o $@ uiFlowTest.c $(UIAPP) \
++		$(CORE)/debuglink/debuglink_settings.c $(CORE)/debuglink/dl_fmt.c -lz -lm
+ 
+ TESTS += uiFlowTestDstar
+ uiFlowTestDstar: uiFlowTest.c $(UIDEPS) $(CORE)/dstar/dstar_codeplug.c $(CORE)/dstar/dstar_codeplug.h $(CORE)/aprs/aprs_fmt.c

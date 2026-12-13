@@ -1,0 +1,418 @@
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -289,6 +289,7 @@
+ #define SETTINGS_HOME_NO_SCAN_NUMBER	0x04u
+ #define SETTINGS_HOME_ORANGE_THEME	0x08u	// fifth theme; the original theme byte also holds crash-contact bits
+ #define SETTINGS_HOME_GREEN_THEME	0x10u
++#define SETTINGS_HOME_MODERN_BAR	0x40u	// the modern status bar (Settings > Display)
+ #define SETTINGS_THEME_BLACK_ORANGE	4u
+ #define SETTINGS_THEME_NIGHT_GREEN	5u
+ #define SETTINGS_PAGE_BYTES	236u
+--- a/core/ui/custom_ui.inc
++++ b/core/ui/custom_ui.inc
+@@ -488,6 +488,11 @@
+ // The status strip. mode: the mode word, NULL = the radio's own
+ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t st, const char *mode)
+ {
++	if (mu_bar()) {	// Settings > Display > Modern status bar: the modern strip in the bubble strip's place
++		gfx_fill(0, 0, gfx_width(), CU_STRIP_Y + CU_STRIP_H, CU_BG);
++		draw_top_as(v, st, s, NULL, NULL, mode);
++		return;
++	}
+ 	ui_strip_draws++;
+ 	const font_t *f = ui_layout.small, *tn = ui_layout.tiny;
+ 	int w = gfx_width(), cy = CU_STRIP_Y + CU_STRIP_H / 2;
+--- a/core/ui/gfx.c
++++ b/core/ui/gfx.c
+@@ -236,6 +236,27 @@
+ }
+ #endif
+ 
++// An anti-aliased edge pixel for drawings (modern_ui.inc): coverage a of 3. Where the 16-color screen has no room for
++// the blend, the nearest color already there
++void gfx_pixel_edge(int x, int y, color_t fg, unsigned a)
++{
++	if (a == 0)
++		return;
++	if (a >= 3) {
++		gfx_pixel(x, y, fg);
++		return;
++	}
++#if CONFIG_FONT_AA
++	x += ox;
++	y += oy;
++	if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1)
++		edge_pixel(x, y, fg, a);
++#else
++	if (a >= 2)
++		gfx_pixel(x, y, fg);
++#endif
++}
++
+ #ifdef GFX_FIT_TRACE
+ static void trace(gfx_trace_kind_t kind, int x, int y, int w, int h, const char *s)
+ {
+--- a/core/ui/gfx.h
++++ b/core/ui/gfx.h
+@@ -44,6 +44,7 @@
+ void gfx_clip_off(void);
+ 
+ void gfx_pixel(int x, int y, color_t c);
++void gfx_pixel_edge(int x, int y, color_t fg, unsigned a);	// coverage a of 3 over what is there
+ color_t gfx_get_pixel(int x, int y);	// RGB565, or 0 / 1 on a 1 bpp panel
+ // n bytes of the frame as RGB565 (little endian, rows of width * 2 bytes) from byte off: screen captures of a bpp 4
+ // panel. At bpp 16 the frame buffer itself
+--- a/core/ui/modern_ui.inc
++++ b/core/ui/modern_ui.inc
+@@ -0,0 +1,105 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// The modern status bar (Settings > Display): a phone's battery, rising signal bars, a capsule for RX / TX / NO TX
++// (none while idle) and a location pin. Over any theme and visual style: in the Pink and Bubble styles it takes the
++// place of those styles' own strip. Included in ui_screens.c before draw_top_as. Edges are blended with
++// gfx_pixel_edge: where the 16-color screen has no room for a blend, the nearest color.
++
++static bool mu_bar_on;
++
++void ui_modern_bar_set(bool on)
++{
++	mu_bar_on = on;
++}
++
++static bool mu_allowed(void)
++{
++	// Every visual style: turned on, it wins over the style's own strip (the Bubble styles, the fork's default)
++	return gfx_bpp() != 1 && gfx_width() >= 200 && gfx_height() >= 300;
++}
++
++static bool mu_bar(void) { return mu_bar_on && mu_allowed(); }
++
++// A filled rounded rectangle, its corners anti-aliased (radius r, at most half the shorter side)
++static void mu_rrect(int x, int y, int w, int h, int r, color_t c)
++{
++	if (w <= 0 || h <= 0)
++		return;
++	if (2 * r > w)
++		r = w / 2;
++	if (2 * r > h)
++		r = h / 2;
++	if (r <= 0) {
++		gfx_fill(x, y, w, h, c);
++		return;
++	}
++	gfx_fill(x + r, y, w - 2 * r, h, c);
++	gfx_fill(x, y + r, r, h - 2 * r, c);
++	gfx_fill(x + w - r, y + r, r, h - 2 * r, c);
++	int R = 2 * r;	// distances doubled: pixel centers on half steps
++	for (int dy = 0; dy < r; dy++) {
++		for (int dx = 0; dx < r; dx++) {
++			int px = 2 * dx + 1 - R, py = 2 * dy + 1 - R, d2 = px * px + py * py;
++			unsigned a = d2 <= (R - 1) * (R - 1) ? 3u : d2 <= R * R ? 2u : d2 <= (R + 1) * (R + 1) ? 1u : 0u;
++			if (!a)
++				continue;
++			gfx_pixel_edge(x + dx, y + dy, c, a);
++			gfx_pixel_edge(x + w - 1 - dx, y + dy, c, a);
++			gfx_pixel_edge(x + dx, y + h - 1 - dy, c, a);
++			gfx_pixel_edge(x + w - 1 - dx, y + h - 1 - dy, c, a);
++		}
++	}
++}
++
++// ---- The status bar ----
++
++// The state as a capsule: RX, TX, NO TX (idle shows none). Returns its width
++static int mu_capsule(const font_t *f, int x, int y, int h, const char *s, color_t fg, color_t bg)
++{
++	int pad = h / 2 > 4 ? h / 2 : 4;
++	int w = gfx_text_width(f, s) + 2 * pad;
++	mu_rrect(x, y, w, h, h / 2, bg);
++	gfx_text(f, x + pad, y + (h - f->h + 1) / 2, s, fg);
++	return w;
++}
++
++// A phone's battery: a rounded outline, a nub, and the charge as a bar of its own color
++static void mu_battery(int x, int y, int w, int h, uint8_t pct, color_t outline, color_t fill, color_t bg)
++{
++	int bw = w - 2, r = h / 3 > 1 ? h / 3 : 1;
++	mu_rrect(x, y, bw, h, r, outline);
++	mu_rrect(x + 1, y + 1, bw - 2, h - 2, r - 1, bg);
++	int nub = h / 3 > 2 ? h / 3 : 2;
++	gfx_fill(x + bw, y + (h - nub) / 2, 2, nub, outline);
++	int inner = bw - 4, lit = (inner * (pct > 100 ? 100 : pct) + 50) / 100;
++	if (pct > 0 && lit < 2)
++		lit = 2;
++	mu_rrect(x + 2, y + 2, lit, h - 4, r - 1 > 0 ? r - 1 : 0, fill);
++}
++
++// Four bars rising left to right, lit from the left, each with rounded ends
++static void mu_signal(int x, int y, int w, int h, uint8_t lit, color_t on, color_t off)
++{
++	int gap = w >= 16 ? 2 : 1, bw = (w - 3 * gap) / 4;
++	if (bw < 2)
++		bw = 2;
++	for (int k = 0; k < 4; k++) {
++		int bh = h * (k + 1) / 4;
++		if (bh < 3)
++			bh = 3;
++		mu_rrect(x + k * (bw + gap), y + h - bh, bw, bh, 1, k < lit ? on : off);
++	}
++}
++
++// A location pin, h high: a round head with a hole and a point below
++static void mu_pin(int x, int y, int h, color_t c, color_t bg)
++{
++	int d = h * 2 / 3, cx = x + d / 2;
++	mu_rrect(x, y, d, d, d / 2, c);
++	for (int i = 0; i < h - d / 2; i++) {	// the point: a triangle narrowing to one pixel
++		int half = (d / 2) * (h - d / 2 - i) / (h - d / 2);
++		gfx_hline(cx - half, y + d / 2 + i, 2 * half + 1, c);
++	}
++	int hole = d / 3 > 2 ? d / 3 : 2;
++	mu_rrect(cx - hole / 2, y + d / 2 - hole / 2, hole, hole, hole / 2, bg);
++}
++
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -2701,7 +2701,7 @@
+ 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
+ 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
+ 					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
+-					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE,
++					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE, UI_SET_MODERN_BAR,
+ #if CONFIG_SCAN
+ 					  UI_SET_SCAN_CHANNEL_NUMBER,
+ #endif
+@@ -2820,6 +2820,7 @@
+ 	case UI_SET_HINTS: ui_st.hints = v != 0; break;
+ 	case UI_SET_LARGE_TEXT: ui_st.large_text = v != 0; break;
+ 	case UI_SET_HOME_ZONE: ui_st.home_no_zone = v == 0; break;
++	case UI_SET_MODERN_BAR: ui_modern_bar_set(v != 0); break;
+ #if CONFIG_SCAN
+ 	case UI_SET_SCAN_CHANNEL_NUMBER: ui_st.home_no_scan_number = v == 0; break;
+ #endif
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9492,6 +9492,9 @@
+ 		v_style, n_style),
+ 	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
+ #endif
++#if CONFIG_UI_COLOR
++	TOGGLE(TRN(SET_LABEL_MODERN_BAR, "Modern status bar"), "status bar battery signal top", UI_SET_MODERN_BAR),
++#endif
+ 	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
+ 	TOGGLE(TRN(SET_LABEL_HOME_ZONE, "Zone name on Home"), "display current zone name", UI_SET_HOME_ZONE),
+ #if CONFIG_UI_COLOR
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -755,6 +755,8 @@
+ }
+ #endif
+ 
++#include "modern_ui.inc"
++
+ // The pill shows st instead of v->state: the hotspot screen shows what the hotspot does without a copy of the whole
+ // view on the UI task's stack (the UI task's deepest path, stack check). mode, when not NULL, is the mode word instead
+ // of the channel's (the hotspot's M17 mode, while the radio core still has the board in DMR)
+@@ -793,7 +795,8 @@
+ 		pfg = ui_col.pill_dark_fg;
+ 	// A filled strip (Settings > Display) draws on its own background in black, warnings in a dark shade that reads on
+ 	// it (accent_apply); the idle pill turns inverse on it, RX / TX / NO TX keep their colors and words (P5)
+-	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE;
++	// The modern bar is never filled: its look is the icons on the screen's own background
++	bool filled = CONFIG_UI_COLOR && ui_strip_fill && gfx_bpp() != 1 && ui_theme != UI_THEME_BLACK_ORANGE && !mu_bar();
+ 	color_t sbg = filled ? ui_col.strip_bg : ui_col.bg, sfg = filled ? ui_col.pill_dark_fg : ui_col.fg;
+ 	color_t swarn = filled ? ui_col.strip_warn : ui_col.warn;
+ 	if (filled && st == RS_IDLE) {
+@@ -808,7 +811,10 @@
+ 	}
+ 	gfx_fill(0, 0, w, L->strip_h, sbg);
+ 	int x = 0;
+-	if (!merged || st != RS_IDLE) {
++	if (mu_bar() && !filled && !(merged && st == RS_IDLE)) {
++		// Modern: no pill while idle, a capsule for RX, TX and NO TX (and the scan's word on Home)
++		x = st != RS_IDLE || scan_pill ? mu_capsule(f, 0, 0, ph, word, pfg, pbg) + f->w / 2 : 2;
++	} else if (!merged || st != RS_IDLE) {
+ 		if (filled) {
+ 			// On the filled strip the pill is the strip's full height (a one-cell pill leaves a line of the
+ 			// strip's color under it) against the bezel, its corners rounded by two pixels. Left of its middle the
+@@ -859,18 +865,26 @@
+ #endif
+ 		if (bigger)
+ 			bh += 3;
++		else if (mu_bar())
++			bh += 2;	// the modern icons a little larger, still within the strip
++		if (mu_bar() && bh > ph - 2)
++			bh = ph - 2;
+ 		int by = bigger ? (ph - bh) / 2 : ty + f->ascent - bh;
+ 		int bw = bh * 2;
+ 		if (!s->no_battery) {
+ 			rx -= bw + 2;
+-			if (factory_ui_enabled())
++			if (mu_bar())
++				mu_battery(rx, by, bw, bh, s->battery_pct, sfg, bc == sfg ? ui_col.rx : bc, sbg);
++			else if (factory_ui_enabled())
+                 factory_battery(rx, by, bw, bh, s->battery_pct, sfg, !filled && bc == sfg ? ui_col.rx : bc);
+             else
+                 gfx_icon_battery(rx, by, bw, bh, s->battery_pct, sfg, bc);
+ 		}
+ 		int sw = bh + 4;
+ 		rx -= sw + f->w / 2;
+-        if (factory_ui_enabled())
++        if (mu_bar())
++            mu_signal(rx, by, sw, bh, rssi_bars(v->rssi_dbm), sfg, filled ? ui_col.idle : ui_col.line);
++        else if (factory_ui_enabled())
+             factory_signal(rx, by - 1, sw, bh + 1, v->rssi_dbm, sfg,
+                            filled ? sfg : ui_col.rx, filled ? ui_col.idle : ui_col.line);
+         else
+@@ -994,7 +1008,13 @@
+ 	int gps_width = f->h >= 16 ? 16 : 8;
+ 	if (!titled && s->gps_status != UI_GPS_OFF && lx + f->w + gps_width <= rx &&
+ 	    (s->gps_status == UI_GPS_FIX || (s->now_ms / 1000u) % 2u == 0))
+-		draw_gps(f, lx + f->w / 2, ty, s->gps_status == UI_GPS_FIX ? sfg : swarn);
++	{
++		color_t gc = s->gps_status == UI_GPS_FIX ? sfg : swarn;
++		if (mu_bar())
++			mu_pin(lx + f->w / 2, (ph - (f->h - 3)) / 2, f->h - 3, gc, sbg);
++		else
++			draw_gps(f, lx + f->w / 2, ty, gc);
++	}
+ #endif
+ 	if (!titled)
+ 		return L->strip_h;
+@@ -1009,7 +1029,8 @@
+ 	}
+ 	#endif
+ 	ui_draw_title(f, 0, y + 1, w, prefix, name, ui_col.fg);
+-	gfx_hline(0, y + f->h + 1, w, ui_col.line);
++	if (!mu_bar())
++		gfx_hline(0, y + f->h + 1, w, ui_col.line);
+ 	return y + f->h + 2;
+ }
+ 
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -237,6 +237,8 @@
+ bool ui_home_name_first_available(void);
+ void ui_home_name_first_set(bool on);
+ #endif
++// Settings > Display > Modern status bar (modern_ui.inc)
++void ui_modern_bar_set(bool on);
+ // Color displays (Settings > Display): the highlight color (UI_ACCENT_*, ui_svc.h) for list and tile focus and Home's
+ // channel number, and whether the status strip is filled with it. Both re-apply the theme's colors
+ void ui_accent_set(uint8_t accent);
+@@ -274,6 +276,7 @@
+ 	uint8_t flags;
+ } ui_item_t;
+ 
++
+ typedef void (*ui_item_fn)(uint16_t i, ui_item_t *it);
+ 
+ typedef struct {
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -519,6 +519,7 @@
+ 	// The VFO's automatic step in the AM air band (Settings > Talk, CONFIG_AM_RX; radio_settings_t.airband_step), in 10 Hz
+ 	// units like the VFO step: 2500 (25 kHz) or 833 (the 8.33 kHz grid)
+ 	UI_SET_AIRBAND_STEP,
++	UI_SET_MODERN_BAR,	// the status bar's modern look (Settings > Display; settings_t.home_flags)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -333,6 +333,9 @@
+ 	case UI_SET_SCAN_CHANNEL_NUMBER:
+ 		settings_read(&st);
+ 		return !(st.home_flags & SETTINGS_HOME_NO_SCAN_NUMBER);
++	case UI_SET_MODERN_BAR:
++		settings_read(&st);
++		return (st.home_flags & SETTINGS_HOME_MODERN_BAR) != 0;
+ #if CONFIG_DMR_REPLAY
+ 	case UI_SET_DMR_REPLAY:
+ 		return ui_svc_view.dmr.replay_enabled;
+@@ -612,6 +615,12 @@
+ 		settings_end(hal_millis());
+ 		return true;
+ 	}
++	case UI_SET_MODERN_BAR:
++		st = settings_begin();
++		st->home_flags = (uint8_t)(value != 0 ? st->home_flags | SETTINGS_HOME_MODERN_BAR :
++					   st->home_flags & ~SETTINGS_HOME_MODERN_BAR);
++		settings_end(hal_millis());
++		return true;
+ 	case UI_SET_SCAN_CHANNEL_NUMBER:
+ 		st = settings_begin();
+ 		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
+--- a/tests/host/Makefile
++++ b/tests/host/Makefile
+@@ -2185,3 +2185,8 @@
+ run-hrc-fm-rx: hrc7000FmRxTest
+ 	./hrc7000FmRxTest
+ .PHONY: run-hrc-fm-rx
++
++# The simulator as the DM-32 ships: the Pink and Bubble styles built in, Bubble Pink the default
++uiSimBubble: uiSim.c $(UIDEPS) $(CJK)
++	$(CC) $(UIFLAGS) -DCONFIG_HOTSPOT_M17=1 -DCONFIG_AIR=1 -DCONFIG_AIR_AES=0 -DCONFIG_RSSI_GRAPH=1 -DCONFIG_UI_KAWAII=1 -DCONFIG_UI_BUBBLES=1 \
++		-DCONFIG_UI_BUBBLE_FONT=1 -DCONFIG_FONT_AA=1 -DCONFIG_FONT_BIG=1 -DCONFIG_SPLASH_IMAGE=1 -o $@ uiSim.c $(UIAPP) $(CJK) -lz -lm
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -4479,6 +4479,18 @@
+ 		advance(200);
+ 		return true;
+ 	}
++	// Settings > Display > Modern status bar
++	if (strcmp(t, "bar") == 0 && arg != NULL) {
++		int v = strcmp(arg, "on") == 0 ? 1 : strcmp(arg, "off") == 0 ? 0 : -1;
++		if (v < 0) {
++			snprintf(err, len, "bar: on or off");
++			return false;
++		}
++		ui_svc_setting_set(UI_SET_MODERN_BAR, v);
++		ui_apply_setting(UI_SET_MODERN_BAR, v);
++		advance(200);
++		return true;
++	}
+ 	if (strcmp(t, "battery") == 0 && arg != NULL) {
+ 		view.battery_pct = (uint8_t)atoi(arg);
+ 		advance(1100);
+--- a/tests/host/uiFlowTest.c
++++ b/tests/host/uiFlowTest.c
+@@ -3516,6 +3516,31 @@
+ #endif
+ }
+ 
++// Settings > Display > Modern status bar: the state as a capsule only while something happens, the menus unchanged
++static void modern_look_checks(void)
++{
++#if CONFIG_UI_COLOR
++	char err[256] = "";
++	static const char *const paths[][2] = {
++		{ "the modern bar hides IDLE", "bar:on expect:hides=IDLE expect:shows=DMR" },
++		{ "the modern bar shows TX", "bar:on down pttdown expect:shows=TX pttup" },
++		{ "the menus as before", "bar:on ok expect:focus=Contacts 6 expect:screen=tools back back" },
++		{ "off: the bar as before", "bar:off expect:shows=IDLE" },
++	};
++	for (unsigned i = 0; i < sizeof paths / sizeof paths[0]; i++) {
++		sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
++		if (!sim_run(paths[i][1], err, sizeof err)) {
++			printf("FAIL modern bar: %s: %s\n", paths[i][0], err);
++			fails++;
++		} else {
++			printf("# PASS modern bar: %s\n", paths[i][0]);
++		}
++	}
++	sim_reset(sim_geom_find("240x320"), SIM_MAP_K);
++	sim_run("bar:off", err, sizeof err);
++#endif
++}
++
+ static void wiresx_saved_checks(void)
+ {
+ #if CONFIG_YSF
+@@ -3594,6 +3619,7 @@
+ 	scan_and_dv_checks();
+ 	wiresx_saved_checks();
+ 	usb_settings_checks();
++	modern_look_checks();
+ #if CONFIG_DSTAR
+ 	dstar_received_checks();
+ #endif
